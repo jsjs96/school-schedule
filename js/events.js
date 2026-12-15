@@ -35,7 +35,8 @@ export async function roomConflicts(ev, ctx, ownEventId = null) {
   if (!target) return [];
   const snap = await F.getDocs(F.query(F.collection(db, S.COL.bookings), F.where('date', '==', ev.date)));
   const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-  return S.bookingConflicts(target, list, ownEventId ? S.bookingIdForEvent(ownEventId) : null);
+  const lessons = await import(`./timetable-data.js?v=${V}`).then(m => m.lessonBookingsOn(ev.date, ctx.settings, ctx.rooms)).catch(() => []);
+  return S.bookingConflicts(target, [...list, ...lessons], ownEventId ? S.bookingIdForEvent(ownEventId) : null);
 }
 
 /* 새 일정: 날짜가 여러 개면 날짜마다 문서를 만들고 groupId로 묶어요. 만든 id 목록을 돌려줘요. */

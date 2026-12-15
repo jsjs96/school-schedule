@@ -328,7 +328,7 @@ export function diffFields(before = {}, after = {}) {
 }
 
 export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
-  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업' };
+  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
 export function auditSummary(action, label, changes = {}) {
@@ -592,6 +592,7 @@ export function currentPeriod(settings, hm) {
 
 /* 예약 칸 글자 "6학년 체육" 옆에 붙는 사람·학년 */
 export function bookingOwner(b) {
+  if (b.lesson) return b.createdByName || '수업';
   return b.eventId ? (b.createdByName || '일정') : (b.createdByName || '');
 }
 
@@ -602,24 +603,40 @@ export function bookingOwner(b) {
 
 /* 칸 글자 읽기 → null(비움) | { skip: true } | { grades, label, text } | { error } */
 export function parseTtCell(v, subjectName = '') {
-  const s = String(v ?? '').replace(/\s+/g, '');
+  let s = String(v ?? '').replace(/\s+/g, '');
   if (!s) return null;
   if (/^[xX×]$/.test(s)) return { skip: true };
+  // 수업 장소(선택): "3과학@과학실", "@교실"은 교실로
+  let place;
+  const at = s.indexOf('@');
+  if (at >= 0) {
+    place = s.slice(at + 1); s = s.slice(0, at);
+    if (!place) return { error: "@ 뒤에 특별실 이름을 써 주세요 (예: 3과학@과학실)" };
+    if (!s) return { error: '학년 숫자를 맨 앞에 써 주세요 (예: 3과학@과학실)' };
+  }
   const m = s.match(/^([0-9]+(?:[,·.][0-9]+)*)(.*)$/);
   if (!m) return { error: '학년 숫자를 맨 앞에 써 주세요 (예: 3과학)' };
   const nums = m[1].split(/[,·.]/).map(Number);
   if (nums.some(n => n < 1 || n > 6)) return { error: '학년은 1~6이에요. 여러 학년은 쉼표로 나눠요 (예: 1,2체육)' };
   const grades = [...new Set(nums)].sort((a, b) => a - b);
   const label = m[2] || subjectName;
-  return { grades, label, text: grades.join(',') + label };
+  return { grades, label, text: grades.join(',') + label, ...(place !== undefined ? { place } : {}) };
+}
+
+/* 수업 장소 이름 → 특별실 ({ id, name }) / '교실' → { id: null } / 모르는 이름 → null */
+export function ttPlaceRoom(name, rooms = []) {
+  const n = String(name || '').replace(/\s+/g, '');
+  if (n === '교실') return { id: null, name: '교실' };
+  return rooms.find(r => String(r.name || '').replace(/\s+/g, '') === n) || null;
 }
 
 /* 칸 하나 검사. 문제가 있으면 문장, 없으면 ''. weekly: 주별 입력이면 'x' 허용 */
-export function ttCellError(v, subject, subjects = [], weekly = true) {
+export function ttCellError(v, subject, subjects = [], weekly = true, rooms = null) {
   const c = parseTtCell(v, subject?.name);
   if (!c) return '';
   if (c.error) return c.error;
   if (c.skip) return weekly ? '' : "기초시간표에는 'x'를 쓰지 않아요. 비워 두세요.";
+  if (c.place !== undefined && rooms && !ttPlaceRoom(c.place, rooms)) return `'${c.place}'은(는) 특별실 목록에 없어요. 특별실 이름이나 '교실'을 써 주세요.`;
   const other = subjects.find(s => s.id !== subject?.id && s.name === c.label);
   if (other) return `${other.name}은(는) ${other.name} 시간표에 넣어 주세요.`;
   return '';
@@ -652,7 +669,7 @@ export function ttDayOff(date, settings, holidays = []) {
    subjects: [{ id, name, teacherId, teacherName }], bases: { 과목id: 기초 문서 }, weeks: { 과목id: 주별 문서 }
    events: 그 주(또는 그보다 넓은) 일정들. holiday → 쉬는 날, event의 classImpact 'drop' → 그 학년 수업 빠짐
    override: { subjectId, entry } 저장 전 입력을 미리 볼 때 */
-export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, events = [], week, override = null }) {
+export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, events = [], rooms = [], week, override = null }) {
   const monday = weekMonday(week, settings);
   const dates = range(0, 4).map(i => addDays(monday, i));
   const holidays = events.filter(e => e.kind === 'holiday');
@@ -662,6 +679,7 @@ export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, even
   const lessons = [];
   for (const sub of subjects) {
     const base = bases[sub.id] || {};
+    const baseRoom = base.roomId ? rooms.find(r => r.id === base.roomId) || null : null;
     const entry = (override && override.subjectId === sub.id ? override.entry : weeks[sub.id]?.weeks?.[String(week)]) || {};
     const cells = entry.cells || {}, closed = entry.closed || [];
     dates.forEach((date, d) => {
@@ -674,7 +692,9 @@ export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, even
         if (!c || c.skip || c.error) continue;
         const dropBy = drops.filter(e => e.date === date && eventPeriods(e.time, settings).includes(p) && e.grades.some(g => c.grades.includes(g)));
         const dropGrades = c.grades.filter(g => dropBy.some(e => e.grades.includes(g)));
+        const room = c.place !== undefined ? ttPlaceRoom(c.place, rooms) : baseRoom;     // 칸의 @장소 > 과목 기본 장소
         lessons.push({
+          roomId: room?.id || null, roomName: room?.id ? room.name : '',
           type: 'lesson', subjectId: sub.id, subjectName: sub.name, teacherId: sub.teacherId || null, teacherName: sub.teacherName || '',
           date, d, p, grades: c.grades, text: c.text, changed,
           closed: closed.includes(d), dropBy, dropGrades,
@@ -691,6 +711,7 @@ export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, even
 export function ttWeek(args) {
   const { settings, subjects, weeks = {}, events = [], bookings = [], week, override = null } = args;
   const { monday, dates, off, lessons } = ttWeekLessons(args);
+  const allBookings = [...bookings, ...lessonBookings(lessons)];
   const nP = (settings.periods || []).length;
   const evs = events.filter(e => e.kind === 'event' && dates.includes(e.date))
     .map(e => ({ type: 'event', id: e.id, title: e.title, grades: e.grades || [], impact: e.classImpact || 'keep', date: e.date, d: dates.indexOf(e.date), ps: eventPeriods(e.time, settings) }));
@@ -727,14 +748,14 @@ export function ttWeek(args) {
   }
   // 특별실 겹침
   const seen = new Set();
-  for (const b of bookings) {
+  for (const b of allBookings) {
     if (!dates.includes(b.date)) continue;
-    for (const x of bookingConflicts(b, bookings, b.id)) {
+    for (const x of bookingConflicts(b, allBookings, b.id)) {
       const key = [b.id, x.id].sort().join('|');
       if (seen.has(key)) continue;
       seen.add(key);
       const p = Math.max(b.p1, x.p1);
-      conflicts.push({ kind: 'room', date: b.date, d: dates.indexOf(b.date), p, grades: [...new Set([...(b.grades || []), ...(x.grades || [])])], room: b.roomName, a: { type: 'booking', title: b.title, grades: b.grades || [] }, b: { type: 'booking', title: x.title, grades: x.grades || [] } });
+      conflicts.push({ kind: 'room', date: b.date, d: dates.indexOf(b.date), p, grades: [...new Set([...(b.grades || []), ...(x.grades || [])])], room: b.roomName || x.roomName, a: { type: 'booking', title: b.title, grades: b.grades || [] }, b: { type: 'booking', title: x.title, grades: x.grades || [] } });
     }
   }
   conflicts.sort((a, b) => a.date.localeCompare(b.date) || a.p - b.p);
@@ -745,6 +766,20 @@ export function ttWeek(args) {
     return { subject: s, memo: String(e.memo || '').trim() };
   }).filter(m => m.memo);
   return { monday, dates, off, cells, lessons, events: evs, conflicts, dropped, hours, memos };
+}
+
+/* 특별실에서 하는 수업 → 특별실 예약 모양 (저장하지 않고 그때그때 계산해요). 이어진 교시는 하나로 묶어요 */
+export function lessonBookings(lessons) {
+  const live = lessons.filter(l => l.roomId && !l.closed && l.liveGrades.length)
+    .sort((a, b) => a.subjectId.localeCompare(b.subjectId) || a.date.localeCompare(b.date) || a.p - b.p);
+  const out = [];
+  for (const l of live) {
+    const last = out[out.length - 1];
+    if (last && last.subjectId === l.subjectId && last.date === l.date && last.roomId === l.roomId && last.text === l.text && last.p2 === l.p - 1) { last.p2 = l.p; last.id = `${last.id}-${l.p}`; continue; }
+    out.push({ id: `tt_${l.subjectId}_${l.date}_${l.p}`, lesson: true, subjectId: l.subjectId, text: l.text, roomId: l.roomId, roomName: l.roomName, date: l.date, p1: l.p, p2: l.p,
+      title: `${l.text} 수업`, grades: l.liveGrades, createdByName: l.teacherName || '', teacherId: l.teacherId });
+  }
+  return out;
 }
 
 /* 겹침 한 줄 글자: "5과학 박서윤 (바뀜) ↔ 5체육 강민호" */

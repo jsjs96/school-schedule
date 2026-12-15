@@ -68,7 +68,7 @@ export function mount(el) {
   }
 
   const savedWeek = () => tt.weeks[TD.mem.subjectId]?.weeks?.[String(TD.mem.week)] || { cells: {}, closed: [], memo: '' };
-  const savedBase = () => { const b = tt.bases[TD.mem.subjectId]; return { sem1: { ...(b?.sem1 || {}) }, sem2: { ...(b?.sem2 || {}) }, targets: { ...(b?.targets || {}) } }; };
+  const savedBase = () => { const b = tt.bases[TD.mem.subjectId]; return { sem1: { ...(b?.sem1 || {}) }, sem2: { ...(b?.sem2 || {}) }, targets: { ...(b?.targets || {}) }, roomId: b?.roomId || '' }; };
   const semOfWeek = () => S.ttSemester(S.weekMonday(TD.mem.week, st), st);
   const keyNow = () => `${TD.mem.subjectId}|${TD.mem.tab}|${TD.mem.tab === 'week' ? TD.mem.week : ''}`;
   function ensureDraft() {
@@ -89,7 +89,7 @@ export function mount(el) {
   function normBase(b) {
     const cl = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, String(v ?? '').trim()]).filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b)));
     const tg = Object.fromEntries(Object.entries(b.targets || {}).map(([k, v]) => [k, v === '' || v == null ? null : Number(v)]).filter(([, v]) => Number.isInteger(v) && v >= 0).sort());
-    return { sem1: cl(b.sem1), sem2: cl(b.sem2), targets: tg };
+    return { sem1: cl(b.sem1), sem2: cl(b.sem2), targets: tg, roomId: b.roomId || '' };
   }
 
   /* ---------- 그리기 ---------- */
@@ -137,10 +137,10 @@ export function mount(el) {
     const sub = subject();
     const sem = semOfWeek();
     const base = (tt.bases[sub.id] || {})[sem] || {};
-    const w = S.ttWeek({ settings: st, subjects: subs(), bases: tt.bases, weeks: tt.weeks, events, bookings, week: TD.mem.week, override: preview() });
+    const w = S.ttWeek({ settings: st, subjects: subs(), bases: tt.bases, weeks: tt.weeks, events, bookings, rooms: store.state.rooms, week: TD.mem.week, override: preview() });
     const errs = cellErrors(true);
     $('[data-main]', el).innerHTML = `
-      <div class="tt-help"><span><b>비워 두면</b> 기초시간표대로</span><span><b>3${esc(sub.name)}</b> 그 시간 수업 바꿈</span><span><b>1,2${esc(sub.name)}</b> 여러 학년 함께</span><span><b>x</b> 이번 주만 그 시간 빼기</span><span class="muted">공휴일·재량휴업일·방학은 달력에서 자동으로 빠져요</span></div>
+      <div class="tt-help"><span><b>비워 두면</b> 기초시간표대로</span><span><b>3${esc(sub.name)}</b> 그 시간 수업 바꿈</span><span><b>1,2${esc(sub.name)}</b> 여러 학년 함께</span><span><b>x</b> 이번 주만 그 시간 빼기</span><span><b>3${esc(sub.name)}@강당</b> 그 시간 장소 (선택)</span><span class="muted">공휴일·재량휴업일·방학은 달력에서 자동으로 빠져요</span></div>
       <div class="ms-grids">
         <section class="card ms-card" aria-labelledby="inT"><h2 id="inT">바뀐 것만 입력 <small class="muted">${sem === 'sem2' ? '2학기' : '1학기'} 기초 위에</small></h2>
           <div class="ig-wrap"><div class="ig-head" style="--n:5"><span></span>${w.dates.map((d, i) => `<span class="${w.off[i] ? 'off' : ''}">${S.DAYS[i]}${w.off[i] ? `<small>${esc(w.off[i])}</small>` : ''}</span>`).join('')}</div>
@@ -165,7 +165,7 @@ export function mount(el) {
   /* 실제 수업(자동)과 겹침 상대: 입력할 때마다 다시 계산해요 */
   function drawOut(w) {
     const sub = subject();
-    if (!w) w = S.ttWeek({ settings: st, subjects: subs(), bases: tt.bases, weeks: tt.weeks, events, bookings, week: TD.mem.week, override: preview() });
+    if (!w) w = S.ttWeek({ settings: st, subjects: subs(), bases: tt.bases, weeks: tt.weeks, events, bookings, rooms: store.state.rooms, week: TD.mem.week, override: preview() });
     const mineConf = w.conflicts.filter(c => c.a?.subjectId === sub.id || c.b?.subjectId === sub.id);
     const out = $('[data-out]', el);
     if (!out) return;
@@ -191,7 +191,7 @@ export function mount(el) {
     const cnt = S.ttWeeklyCount(draft[sem], sub.name);
     const errs = cellErrors(false);
     $('[data-main]', el).innerHTML = `
-      <div class="tt-help"><span>한 번 넣으면 학기 모든 주에 깔려요</span><span><b>3${esc(sub.name)}</b> 3학년 ${esc(sub.name)}</span><span><b>1,2${esc(sub.name)}</b> 여러 학년 함께 (시수는 학년마다 1시간)</span><span class="muted">바뀐 주는 주별 입력에서 고쳐요</span></div>
+      <div class="tt-help"><span>한 번 넣으면 학기 모든 주에 깔려요</span><span><b>3${esc(sub.name)}</b> 3학년 ${esc(sub.name)}</span><span><b>1,2${esc(sub.name)}</b> 여러 학년 함께 (시수는 학년마다 1시간)</span><span><b>3${esc(sub.name)}@강당</b> 그 시간만 다른 장소 (선택)</span><span class="muted">바뀐 주는 주별 입력에서 고쳐요</span></div>
       <section class="card ms-card">
         <div class="ms-card-head"><div class="seg-btns" role="group" aria-label="학기">
           <button type="button" data-sem="sem1" aria-pressed="${sem === 'sem1'}">1학기</button><button type="button" data-sem="sem2" aria-pressed="${sem === 'sem2'}">2학기</button></div>
@@ -201,6 +201,15 @@ export function mount(el) {
         ${inputGrid(draft[sem], {}, null, `${sem}:`)}</div>
         <div class="msg msg-err" data-cell-err ${errs.length ? '' : 'hidden'}>${errs.map(esc).join('<br>')}</div>
         <span class="hint" data-count>주당 ${Object.keys(cnt).length ? Object.entries(cnt).map(([g, n]) => `${g}학년 ${n}시간`).join(' · ') : '없음'}</span>
+      </section>
+      <section class="card ms-card">
+        <h2>수업 장소 <small class="muted">(선택)</small></h2>
+        <label class="field-inline"><span>이 과목은 보통</span>
+          <select class="input" data-room aria-label="수업 장소" ${ro() ? 'disabled' : ''}>
+            <option value="">교실 (정하지 않음)</option>
+            ${store.state.rooms.filter(r => r.active || r.id === draft.roomId).map(r => `<option value="${esc(r.id)}" ${r.id === draft.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
+          </select><span>에서 해요</span></label>
+        <span class="hint">특별실을 고르면 이 과목 수업이 특별실 활용에 들어가요(겹치면 빨간 테두리). 몇 시간만 다르면 칸에 <b>3${esc(sub.name)}@강당</b>처럼 쓰고, <b>@교실</b>은 교실이에요.</span>
       </section>
       <section class="card ms-card">
         <h2>학년별 목표 시수 <small class="muted">(1년)</small></h2>
@@ -228,11 +237,11 @@ export function mount(el) {
     const sub = subject(), out = [];
     const cells = weekly ? draft.cells : draft[TD.mem.sem];
     for (const [k, v] of Object.entries(cells || {}).sort()) {
-      const e = S.ttCellError(v, sub, st.subjects, weekly);
+      const e = S.ttCellError(v, sub, st.subjects, weekly, store.state.rooms);
       if (e) { const [d, p] = k.split('-').map(Number); out.push(`${S.DAYS[d]} ${p}교시 "${String(v).trim()}": ${e}`); }
     }
     if (!weekly) for (const sem of ['sem1', 'sem2']) if (sem !== TD.mem.sem) {
-      const bad = Object.values(draft[sem] || {}).some(v => S.ttCellError(v, sub, st.subjects, false));
+      const bad = Object.values(draft[sem] || {}).some(v => S.ttCellError(v, sub, st.subjects, false, store.state.rooms));
       if (bad) out.push(`${sem === 'sem1' ? '1' : '2'}학기 기초시간표에도 고칠 칸이 있어요.`);
     }
     return out;
@@ -243,7 +252,7 @@ export function mount(el) {
     if (box) { box.hidden = !errs.length; box.innerHTML = errs.map(esc).join('<br>'); }
     $$('.ig-in', el).forEach(i => {
       const weekly = TD.mem.tab === 'week';
-      i.classList.toggle('bad', !!S.ttCellError(i.value, subject(), st.subjects, weekly));
+      i.classList.toggle('bad', !!S.ttCellError(i.value, subject(), st.subjects, weekly, store.state.rooms));
     });
     return errs;
   }
@@ -269,6 +278,7 @@ export function mount(el) {
       draft.closed = t.checked ? [...new Set([...draft.closed, d])] : draft.closed.filter(x => x !== d);
       drawOut(); markDirty();
     }
+    if (t.matches('[data-room]')) { draft.roomId = t.value; markDirty(); return; }
     if (t.matches('[data-subject]')) leave(() => { TD.mem.subjectId = t.value; draft = null; draw(); }, () => { t.value = TD.mem.subjectId; });
   });
   /* 저장하지 않은 입력이 있으면 물어보고 넘어가요 */

@@ -21,11 +21,13 @@ export function watchBookings(from, to, cb) {
 }
 
 /* 겹침 미리 보기: 날짜마다 그날 예약을 읽어 겹치는 것들 */
-export async function conflicts(input, dates, ignoreId = null) {
+export async function conflicts(input, dates, ignoreId = null, ctx = null) {
   const out = [];
+  const TD = ctx ? await import(`./timetable-data.js?v=${V}`) : null;
   for (const date of dates) {
     const snap = await F.getDocs(F.query(col(), F.where('date', '==', date)));
-    const c = S.bookingConflicts({ ...input, date }, mapDocs(snap), ignoreId);
+    const lessons = TD ? await TD.lessonBookingsOn(date, ctx.settings, ctx.rooms).catch(() => []) : [];
+    const c = S.bookingConflicts({ ...input, date }, [...mapDocs(snap), ...lessons], ignoreId);
     if (c.length) out.push({ date, list: c });
   }
   return out;

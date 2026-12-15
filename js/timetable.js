@@ -24,7 +24,7 @@ export function thisWeek(st) {
 export function lessonHtml(l, { showTeacher = true } = {}) {
   const cls = l.closed ? 'closed' : l.dropGrades.length ? 'drop' : l.changed ? 'chg' : '';
   const why = l.closed ? ' (휴업)' : l.dropGrades.length ? ` (행사로 빠짐: ${l.dropBy.map(e => e.title).join(', ')})` : l.changed ? ' (바뀜)' : '';
-  return `<span class="tt-it ${cls}" title="${esc(`${l.text}${l.teacherName ? ' · ' + l.teacherName : ''}${why}`)}">${esc(l.text)}${showTeacher && l.teacherName ? `<small>${esc(l.teacherName)}</small>` : ''}<span class="sr">${esc(why)}</span></span>`;
+  return `<span class="tt-it ${cls}" title="${esc(`${l.text}${l.roomName ? ' @' + l.roomName : ''}${l.teacherName ? ' · ' + l.teacherName : ''}${why}`)}">${esc(l.text)}${l.roomName ? `<em>${esc(l.roomName)}</em>` : ''}${showTeacher && l.teacherName ? `<small>${esc(l.teacherName)}</small>` : ''}<span class="sr">${esc(why)}</span></span>`;
 }
 
 export function mount(el) {
@@ -98,7 +98,7 @@ export function mount(el) {
 
     const grid = $('[data-grid]', el);
     if (!tt.ready || events === null) { grid.innerHTML = '<p class="muted pad">불러오는 중이에요…</p>'; return; }
-    const w = S.ttWeek({ settings: st, subjects: subs, bases: tt.bases, weeks: tt.weeks, events, bookings, week });
+    const w = S.ttWeek({ settings: st, subjects: subs, bases: tt.bases, weeks: tt.weeks, events, bookings, rooms: store.state.rooms, week });
     const inG = (gs) => !g || gs.includes(g);
     const lunch = S.lunchAfter(st);
     const today = U.todayYmd();

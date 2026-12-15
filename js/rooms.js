@@ -3,9 +3,10 @@
    - 같은 특별실·같은 교시에 둘 이상이면 겹침(빨간 테두리). 막지는 않고 저장 전에 물어봐요.
    - 오른쪽: 고른 교시에 비어 있는 곳, 이번 주 이용률 */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
-const [S, U, store, A, BK, FORM, { db, F }] = await Promise.all([
+const [S, U, store, A, BK, FORM, { db, F }, TD] = await Promise.all([
   import(`./schema.js?v=${V}`), import(`./ui.js?v=${V}`), import(`./store.js?v=${V}`),
-  import(`./auth.js?v=${V}`), import(`./bookings.js?v=${V}`), import(`./form.js?v=${V}`), import(`./firebase.js?v=${V}`)
+  import(`./auth.js?v=${V}`), import(`./bookings.js?v=${V}`), import(`./form.js?v=${V}`), import(`./firebase.js?v=${V}`),
+  import(`./timetable-data.js?v=${V}`)
 ]);
 const { $, $$, esc } = U;
 
@@ -21,12 +22,27 @@ const errText = (x) => x?.message?.match(/[가-힣]/) ? x.message : '저장하�
 
 // 다른 화면에 갔다 와도 보던 날·보기를 기억해요
 const mem = { date: null, view: 'day', p: null };
+const ctxNow = () => ({ settings: store.settingsOrDefault(), rooms: store.state.rooms });
 const weekdayOf = (d, dir) => { let x = d; while (S.weekday(x) % 6 === 0) x = S.addDays(x, dir); return x; };   // 토·일이면 평일로
 
 export function mount(el) {
   const today = U.todayYmd();
   if (!mem.date) mem.date = weekdayOf(today, 1);
   let bookings = null, holidays = [], unB = null, unH = null, key = '';
+  let raw = null, weekEvents = [], tt = { bases: {}, weeks: {} };          // 예약 + 특별실에서 하는 수업(시간표에서 계산)
+  const unTT = TD.watchYear(store.settingsOrDefault().year, (x) => { tt = x; merge(); });
+  function merge() {
+    if (raw === null) { bookings = null; draw(); return; }
+    const st = store.settingsOrDefault();
+    const week = S.weekNo(monday(), st);
+    let lessons = [];
+    if (st.firstMonday && week >= 1 && week <= S.lastWeekNo(st)) {
+      const subjects = (st.subjects || []).map(x => ({ ...x, teacherName: x.teacherId ? store.staffName(x.teacherId) : '' }));
+      lessons = S.ttWeekLessons({ settings: st, subjects, bases: tt.bases, weeks: tt.weeks, events: weekEvents, rooms: store.state.rooms, week }).lessons;
+    }
+    bookings = [...raw, ...S.lessonBookings(lessons)];
+    draw();
+  }
 
   el.innerHTML = `
   <header class="cal-head rooms-head">
@@ -67,9 +83,9 @@ export function mount(el) {
     const from = monday(), to = S.addDays(from, 4);
     if (key === from) return;
     key = from;
-    unB?.(); unH?.(); bookings = null; holidays = [];
-    unB = BK.watchBookings(from, to, (l) => { bookings = l || []; draw(); });
-    unH = store.watchEvents(from, to, (l) => { holidays = (l || []).filter(e => e.kind === 'holiday'); draw(); });
+    unB?.(); unH?.(); bookings = null; raw = null; holidays = []; weekEvents = [];
+    unB = BK.watchBookings(from, to, (l) => { raw = l || []; merge(); });
+    unH = store.watchEvents(from, to, (l) => { weekEvents = l || []; holidays = weekEvents.filter(e => e.kind === 'holiday'); merge(); });
     draw();
   }
 
@@ -120,7 +136,7 @@ export function mount(el) {
         <span role="rowheader" class="rg-room"><b>${esc(r.room.name)}</b><small>${esc(r.hidden ? '숨김' : r.room.location || '')}</small></span>
         ${r.cells.map(c => `<div role="cell" class="rg-cell ${c.conflict ? 'conflict' : ''} ${c.allowed ? '' : 'no'}" data-room="${esc(r.room.id)}" data-p="${c.p}">
           ${c.conflict ? '<span class="clash">겹침</span>' : ''}
-          ${c.list.map(b => { const [bg, fg] = gradeColor(b); return `<button type="button" class="bk" data-bk="${esc(b.id)}" style="background:${bg};color:${fg}" aria-label="${esc(`${r.room.name} ${c.p}교시 ${b.title} ${S.bookingOwner(b)}`)}"><span class="t">${esc(b.title)}</span><span class="o">${esc(S.bookingOwner(b))}${b.createdBy === me?.id ? ' · 나' : ''}</span></button>`; }).join('')}
+          ${c.list.map(b => { const [bg, fg] = gradeColor(b); return `<button type="button" class="bk${b.lesson ? ' bk-lesson' : ''}" data-bk="${esc(b.id)}" style="background:${bg};color:${fg}" aria-label="${esc(`${r.room.name} ${c.p}교시 ${b.title} ${S.bookingOwner(b)}`)}"><span class="t">${esc(b.title)}</span><span class="o">${esc(S.bookingOwner(b))}${b.createdBy === me?.id ? ' · 나' : ''}</span></button>`; }).join('')}
           ${!c.list.length ? (c.allowed && !r.hidden ? `<button type="button" class="bk-add" data-new aria-label="${esc(r.room.name)} ${c.p}교시 예약">+ 예약</button>` : `<span class="no-txt">${r.hidden ? '' : '예약 안 됨'}</span>`) : ''}
         </div>`).join('')}
       </div>`).join('')}
@@ -140,7 +156,7 @@ export function mount(el) {
           const clash = list.some(a => S.bookingConflicts(a, list, a.id).length);
           return `<div role="cell" class="rg-cell wk-cell ${clash ? 'conflict' : ''}" data-room="${esc(r.id)}" data-day="${d}">
             ${clash ? '<span class="clash">겹침</span>' : ''}
-            ${list.map(b => { const [bg, fg] = gradeColor(b); return `<button type="button" class="bk bk-line" data-bk="${esc(b.id)}" style="background:${bg};color:${fg}"><b>${pp(b).replace('교시', '')}</b> ${esc(b.title)}</button>`; }).join('')}
+            ${list.map(b => { const [bg, fg] = gradeColor(b); return `<button type="button" class="bk bk-line${b.lesson ? ' bk-lesson' : ''}" data-bk="${esc(b.id)}" style="background:${bg};color:${fg}"><b>${pp(b).replace('교시', '')}</b> ${esc(b.title)}</button>`; }).join('')}
             ${r.active ? `<button type="button" class="bk-add" data-new aria-label="${esc(r.name)} ${md(d)} 예약">+</button>` : ''}
           </div>`;
         }).join('')}
@@ -153,6 +169,12 @@ export function mount(el) {
     const me = A.getUser();
     const room = store.state.rooms.find(r => r.id === b.roomId);
     const sameSlot = (bookings || []).filter(x => x.id !== b.id && S.bookingConflicts(b, [x]).length);
+    if (b.lesson) {
+      await U.ask(b.title, `<b>${esc(room?.name || b.roomName)}</b> · ${esc(U.dayTitle(b.date))} · ${esc(S.timeLabel({ type: 'period', p1: b.p1, p2: b.p2 }, store.settingsOrDefault()))}<br>${esc(S.gradesLabel(b.grades))} · ${esc(b.createdByName || '')}
+        ${sameSlot.length ? `<br><span class="err-txt">겹침: ${esc(sameSlot.map(x => `${pp(x)} ${x.title}`).join(', '))}</span>` : ''}
+        <br><span class="muted small">시간표에서 온 수업이에요. 장소는 내 과목 시간표에서 바꿔요.</span>`, [{ label: '닫기', value: null, kind: 'primary' }]);
+      return;
+    }
     const body = `<b>${esc(room?.name || b.roomName)}</b> · ${esc(U.dayTitle(b.date))} · ${esc(S.timeLabel({ type: 'period', p1: b.p1, p2: b.p2 }, store.settingsOrDefault()))}<br>
       ${b.grades?.length ? esc(S.gradesLabel(b.grades)) + ' · ' : ''}${b.eventId ? '일정에서 예약' : '직접 예약'} · ${esc(b.createdByName || '')}
       ${b.memo ? `<br><span class="muted">${esc(b.memo)}</span>` : ''}
@@ -207,7 +229,7 @@ export function mount(el) {
 
   const off = store.on((w) => { if (w === 'rooms' || w === 'settings') draw(); });
   watch();
-  return () => { unB?.(); unH?.(); off(); };
+  return () => { unB?.(); unH?.(); unTT(); off(); };
 }
 
 function nowHm() { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
@@ -258,7 +280,7 @@ export function bookingForm({ booking = null, roomId = null, date, p = null } = 
       const errs = S.validateBooking({ ...input, title: input.title || '-' }, room);
       if (errs.length) { box.className = 'msg msg-err'; box.textContent = errs[0]; box.hidden = false; return; }
       try {
-        const c = await BK.conflicts(input, [input.date], booking?.id);
+        const c = await BK.conflicts(input, [input.date], booking?.id, ctxNow());
         box.hidden = false;
         if (c.length) { box.className = 'msg msg-err'; box.textContent = `겹쳐요: ${c[0].list.map(x => `${pp(x)} ${x.title}`).join(', ')}`; }
         else { box.className = 'msg msg-ok'; box.textContent = `${room.name} ${md(input.date)} ${pp(input)} 비어 있어요`; }
@@ -283,7 +305,7 @@ export function bookingForm({ booking = null, roomId = null, date, p = null } = 
       if (errs.length) return errs[0];
       const me = A.getUser();
       if (booking) {
-        const c = await BK.conflicts(input, [input.date], booking.id);
+        const c = await BK.conflicts(input, [input.date], booking.id, ctxNow());
         if (c.length && !(await askClash(c))) return 'stay';
         const changed = await BK.updateBooking(booking, input, me);
         U.toast(changed ? '예약을 고쳤어요.' : '바뀐 내용이 없어요.');
@@ -291,7 +313,7 @@ export function bookingForm({ booking = null, roomId = null, date, p = null } = 
       }
       const dates = await datesFor(input, repeat);
       if (!dates.length) return '넣을 수 있는 날이 없어요 (휴일·방학).';
-      const c = await BK.conflicts(input, dates);
+      const c = await BK.conflicts(input, dates, null, ctxNow());
       if (c.length && !(await askClash(c))) return 'stay';
       const k = await BK.createBookings(input, dates, me);
       U.toast(k > 1 ? `${room.name} ${k}주 예약했어요.` : `${room.name} ${md(input.date)} ${pp(input)} 예약했어요.`);

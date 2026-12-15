@@ -261,7 +261,9 @@ async function route(force = false) {
   shownRoute = id;
   $('#topTitle').textContent = r.label;
   document.title = `${r.label} · 봉강초 교무일정`;
-  const c = $('#content');
+  // 화면마다 새 틀: 앞 화면이 붙인 이벤트(클릭 등)가 남지 않게 해요
+  const old = $('#content'), c = old.cloneNode(false);
+  old.replaceWith(c);
   c.className = `content page-${id}`;
   root.dataset.route = id;
   if (r.admin && !S.can(u, 'admin')) {

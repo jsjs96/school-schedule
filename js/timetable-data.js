@@ -58,8 +58,8 @@ export async function saveWeek({ subject, week, entry, weekDoc, user, settings }
 
 /* 기초시간표 저장. data: { sem1, sem2, targets } → 바뀐 게 없으면 false */
 export async function saveBase({ subject, data, baseDoc, user, settings }) {
-  const before = baseDoc ? { sem1: baseDoc.sem1 || {}, sem2: baseDoc.sem2 || {}, targets: baseDoc.targets || {} } : null;
-  const after = { sem1: data.sem1, sem2: data.sem2, targets: data.targets };
+  const before = baseDoc ? { sem1: baseDoc.sem1 || {}, sem2: baseDoc.sem2 || {}, targets: baseDoc.targets || {}, roomId: baseDoc.roomId || null } : null;
+  const after = { sem1: data.sem1, sem2: data.sem2, targets: data.targets, roomId: data.roomId || null };
   if (same(before, after)) return false;
   const id = S.ttDocId(settings.year, subject.id);
   const batch = F.writeBatch(db);
@@ -72,4 +72,21 @@ export async function saveBase({ subject, data, baseDoc, user, settings }) {
   });
   await batch.commit();
   return true;
+}
+
+/* 그날 특별실에서 하는 수업 (예약 겹침 확인용). 시간표 문서는 1분 동안 다시 읽지 않아요 */
+let ttCache = { at: 0, year: 0, data: null };
+export async function lessonBookingsOn(date, settings, rooms) {
+  const week = S.weekNo(date, settings);
+  if (!settings.firstMonday || week < 1 || week > S.lastWeekNo(settings) || !(settings.subjects || []).length) return [];
+  if (!ttCache.data || ttCache.year !== settings.year || Date.now() - ttCache.at > 60000) {
+    const q = (c) => F.getDocs(F.query(F.collection(db, c), F.where('year', '==', settings.year)));
+    const [b, w] = await Promise.all([q(S.COL.ttBase), q(S.COL.ttWeeks)]);
+    ttCache = { at: Date.now(), year: settings.year, data: { bases: mapBy(b), weeks: mapBy(w) } };
+  }
+  const mon = S.weekMonday(week, settings);
+  const ev = await F.getDocs(F.query(F.collection(db, S.COL.events), F.where('date', '>=', mon), F.where('date', '<=', S.addDays(mon, 4))));
+  const events = ev.docs.map(x => ({ id: x.id, ...x.data() }));
+  const { lessons } = S.ttWeekLessons({ settings, subjects: settings.subjects, ...ttCache.data, events, rooms, week });
+  return S.lessonBookings(lessons.filter(l => l.date === date));
 }

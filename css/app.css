@@ -605,3 +605,9 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .tbl-wrap { overflow-x: auto; margin: 10px 0; }
 .ok { color: var(--green); }
 .err-text { color: var(--err-ink); }
+
+/* ---------- 수업 장소 (시간표 → 특별실) ---------- */
+.bk-lesson { outline: 1.5px dashed currentColor; outline-offset: -3px; }
+.tt-it em { font-style: normal; font-size: 11px; margin-left: 4px; padding: 0 4px; border-radius: 4px; background: rgba(22, 90, 73, .1); color: #165A49; }
+.field-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
+.field-inline .input { width: auto; min-width: 180px; }

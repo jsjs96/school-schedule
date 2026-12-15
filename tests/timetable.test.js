@@ -200,3 +200,36 @@ test('권한: 다른 과목은 보기만, 관리자는 모든 과목 고치기, 
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+test('수업 장소: 과목 기본 특별실·칸의 @장소 → 특별실 활용에 들어가고 겹침 표시', async () => {
+  await setDoc(doc(db, 'rooms/lab'), { name: '과학실', location: '', periods: [1, 2, 3, 4, 5, 6, 7, 8], active: true, order: 1 });
+  await setDoc(doc(db, 'rooms/hall'), { name: '강당', location: '', periods: [1, 2, 3, 4, 5, 6, 7, 8], active: true, order: 2 });
+  await setDoc(doc(db, 'roomBookings/b1'), { roomId: 'lab', roomName: '과학실', date: '2027-03-08', p1: 1, p2: 1, title: '실험 연수', grades: [], eventId: null, createdBy: 'a0', createdByName: '김교무' });
+  const { ctx, page, errors } = await openAs('박서윤', '1111', 'mysubject');
+  await page.locator('[data-tab="base"]').click();
+  await page.locator('select[data-room]').selectOption('lab');
+  await page.locator('.ig-in[data-k="sem1:2-3"]').fill('3과학@없는곳');
+  await page.locator('[data-cell-err]', { hasText: '특별실 목록에 없어요' }).waitFor();
+  await page.locator('.ig-in[data-k="sem1:2-3"]').fill('3과학@강당');
+  await page.locator('[data-save]').click();
+  await page.locator('#toast', { hasText: '저장했어요.' }).waitFor();
+  const b = (await getDoc(doc(db, 'timetableBase/2027_sci'))).data();
+  assert.equal(b.roomId, 'lab');
+  assert.ok((await audits()).some(a => /수업 장소/.test(a.summary)));
+  // 주간 보기: 장소 표시 + 과학실 겹침
+  await page.goto(page.url().replace('#mysubject', '#timetable'));
+  await page.locator('[data-ccount]', { hasText: '건' }).waitFor();
+  assert.match(await cell(page, 0, 1).innerText(), /3과학\s*과학실/);
+  assert.match(await page.locator('[data-conf]').innerText(), /과학실 특별실 겹침[\s\S]*실험 연수 ↔ 3과학 수업/);
+  // 특별실 활용: 3/8 과학실 1교시에 수업과 예약, 3/10 3교시 강당은 행사로 빠져서 없음
+  await page.goto(page.url().replace('#timetable', '#rooms'));
+  for (let i = 0; i < 3; i++) await page.locator('[data-nav="-1"]').click();       // 3/11 → 3/8
+  await page.locator('[data-title]', { hasText: '8' }).waitFor();
+  const c = page.locator('.rg-cell[data-room="lab"][data-p="1"]');
+  await c.locator('.bk-lesson .t', { hasText: '3과학 수업' }).waitFor();
+  assert.deepEqual((await c.locator('.bk .t').allInnerTexts()).sort(), ['3과학 수업', '실험 연수']);
+  await c.locator('.bk-lesson').click();
+  await page.locator('[data-ask]', { hasText: '시간표에서 온 수업이에요' }).waitFor();
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});

@@ -387,3 +387,19 @@ test('문서 연동: 날짜 칸 줄 만들기, 문서 줄 읽기, 줄 비교, �
   assert.equal(S.docStateFrom('notfound', true), 'error');
   assert.equal(S.docStateFrom('done', false), null);
 });
+
+test('수업 장소: @특별실, 과목 기본 장소, 특별실 예약 모양, 예약과 겹침', () => {
+  const rooms = [{ id: 'r1', name: '과학실' }, { id: 'r2', name: '강당' }];
+  assert.deepEqual(S.parseTtCell('3과학@과학 실'), { grades: [3], label: '과학', text: '3과학', place: '과학실' });
+  assert.ok(S.parseTtCell('3과학@').error);
+  assert.match(S.ttCellError('3과학@수영장', { id: 'sci', name: '과학' }, [], true, rooms), /특별실 목록에 없어요/);
+  assert.equal(S.ttCellError('3과학@교실', { id: 'sci', name: '과학' }, [], true, rooms), '');
+  const st = S.defaultSettings(2027); st.subjects = [{ id: 'sci', name: '과학', teacherId: 't1' }];
+  const bases = { sci: { roomId: 'r1', sem1: { '0-1': '3과학', '0-2': '3과학', '0-3': '4과학@교실', '1-1': '5과학@강당' } } };
+  const { lessons, dates } = S.ttWeekLessons({ settings: st, subjects: st.subjects, bases, week: 2, rooms });
+  assert.deepEqual(lessons.map(l => l.roomName), ['과학실', '과학실', '', '강당']);
+  const bk = S.lessonBookings(lessons);
+  assert.deepEqual(bk.map(b => [b.roomId, b.date, b.p1, b.p2, b.title]), [['r1', '2027-03-08', 1, 2, '3과학 수업'], ['r2', '2027-03-09', 1, 1, '5과학 수업']]);
+  const w = S.ttWeek({ settings: st, subjects: st.subjects, bases, bookings: [{ id: 'x', roomId: 'r2', roomName: '강당', date: dates[1], p1: 1, p2: 2, title: '학부모 총회' }], week: 2, rooms });
+  assert.deepEqual(w.conflicts.map(c => S.ttConflictText(c)), [{ head: '강당 특별실 겹침', body: '학부모 총회 ↔ 5과학 수업' }]);
+});
