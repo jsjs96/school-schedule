@@ -227,3 +227,36 @@ test('관리자: 명단·휴일 붙여 넣기', () => {
   assert.equal(p.rows.length, 19);
   assert.ok(p.rows.every(x => x.date >= '2027-03-01' && x.date <= '2028-02-29'));
 });
+
+test('특별실 활용: 하루 표·겹침·비어 있는 곳·이용률·예약 검사', () => {
+  const rooms = [
+    { id: 'hall', name: '강당', active: true, periods: [1, 2, 3, 4, 5, 6, 7, 8] },
+    { id: 'sci', name: '과학실', active: true, periods: [1, 2, 3, 4, 5, 6] },
+    { id: 'old', name: '다목적실', active: false, periods: [1, 2] },
+    { id: 'gone', name: '옛 방', active: false, periods: [1] }
+  ];
+  const d = '2027-03-11';
+  const bk = [
+    { id: 'a', roomId: 'hall', date: d, p1: 3, p2: 4, title: '6학년 체육' },
+    { id: 'b', roomId: 'sci', date: d, p1: 5, p2: 5, title: '4학년 실험' },
+    { id: 'c', roomId: 'sci', date: d, p1: 5, p2: 6, title: '5학년 발명' },
+    { id: 'd', roomId: 'old', date: d, p1: 1, p2: 1, title: '예전 예약' },
+    { id: 'e', roomId: 'hall', date: '2027-03-12', p1: 1, p2: 8, title: '운동회' }
+  ];
+  const rows = S.roomDayRows(rooms, bk, d, 8);
+  assert.deepEqual(rows.map(r => [r.room.name, r.hidden]), [['강당', false], ['과학실', false], ['다목적실', true]]);   // 예약 없는 숨긴 방은 빼요
+  assert.deepEqual(rows[0].cells.map(c => c.list.length), [0, 0, 1, 1, 0, 0, 0, 0]);
+  assert.deepEqual(rows[1].cells.map(c => c.conflict), [false, false, false, false, true, false, false, false]);
+  assert.deepEqual(rows[1].cells.map(c => c.allowed), [true, true, true, true, true, true, false, false]);
+  assert.deepEqual(S.freeRooms(rooms, bk, d, 5).map(r => r.id), ['hall']);
+  assert.deepEqual(S.freeRooms(rooms, bk, d, 7).map(r => r.id), ['hall']);                   // 과학실은 7교시 예약 안 됨
+  assert.deepEqual(S.freeRooms(rooms, bk, d, 3).map(r => r.id), ['sci']);
+  const use = S.roomUsage(rooms, bk, ['2027-03-11', '2027-03-12']);
+  assert.deepEqual(use.map(u => [u.room.id, u.used, u.total, u.pct]), [['hall', 10, 16, 63], ['sci', 2, 12, 17]]);   // 겹친 칸은 한 번만
+  assert.deepEqual(S.validateBooking({ title: '실험', date: d, p1: 6, p2: 7 }, rooms[1]), ['과학실은(는) 7교시에 예약할 수 없어요 (1~6교시).']);
+  assert.deepEqual(S.validateBooking({ title: ' ', date: d, p1: 3, p2: 2 }, rooms[0]), ['무엇에 쓰는지 써 주세요.', '교시를 확인해 주세요.']);
+  assert.deepEqual(S.validateBooking({ title: '실험', date: d, p1: 1, p2: 2 }, rooms[1]), []);
+  assert.ok(S.can({ id: 'u1', role: 'user' }, 'booking.edit', { createdBy: 'u1' }));
+  assert.ok(!S.can({ id: 'u2', role: 'user' }, 'booking.edit', { createdBy: 'u1' }));
+  assert.ok(S.can({ id: 'u2', role: 'editor' }, 'booking.edit', { createdBy: 'u1' }));
+});

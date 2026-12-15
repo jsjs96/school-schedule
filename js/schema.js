@@ -267,7 +267,8 @@ export function can(user, action, target) {
   switch (action) {
     case 'event.create': return true;
     case 'event.edit': case 'event.delete': return canEditEvent(user, target || {});
-    case 'holiday.edit': return isEditor(user);                       // 학사일정(휴일)은 편집 권한자 이상
+    case 'holiday.edit': return isEditor(user);
+    case 'booking.edit': return isEditor(user) || target?.createdBy === user.id;     // 직접 넣은 특별실 예약 (일정 예약은 일정 권한)                       // 학사일정(휴일)은 편집 권한자 이상
     case 'timetable.edit': return isAdmin(user) || target?.teacherId === user.id;   // 본인 과목만
     case 'admin': return isAdmin(user);
     default: return false;
@@ -529,4 +530,66 @@ export function nextYearSettings(st) {
     sem2Monday: nearMonday(plusYear(st.sem2Monday)),
     vacations: (st.vacations || []).map(v => ({ ...v, start: plusYear(v.start), end: plusYear(v.end) }))
   };
+}
+
+/* ---------- 특별실 활용 ---------- */
+
+/* 직접 예약 검사 (일정에서 만든 예약은 일정 검사로 충분해요). room: 특별실 문서 */
+export function validateBooking(b, room) {
+  const errs = [];
+  if (!room) errs.push('특별실을 골라 주세요.');
+  if (!String(b.title || '').trim()) errs.push('무엇에 쓰는지 써 주세요.');
+  if (!isValidYmd(b.date)) errs.push('날짜를 확인해 주세요.');
+  if (!Number.isInteger(b.p1) || !Number.isInteger(b.p2) || b.p1 > b.p2) errs.push('교시를 확인해 주세요.');
+  else if (room && room.periods?.length) {
+    const no = range(b.p1, b.p2).filter(p => !room.periods.includes(p));
+    if (no.length) errs.push(`${room.name}은(는) ${no.join(', ')}교시에 예약할 수 없어요 (${periodsText(room.periods)}).`);
+  }
+  return errs;
+}
+
+/* 하루 표: 보이는 특별실(사용 중 + 그날 예약이 있는 숨긴 특별실) × 1~N교시
+   → [{ room, hidden, cells: [{ p, list, conflict, allowed }] }] */
+export function roomDayRows(rooms, bookings, date, nPeriods) {
+  const day = bookings.filter(b => b.date === date);
+  return rooms.filter(r => r.active || day.some(b => b.roomId === r.id)).map(r => {
+    const mine = day.filter(b => b.roomId === r.id).sort((a, b) => a.p1 - b.p1 || String(a.title).localeCompare(String(b.title), 'ko'));
+    return {
+      room: r, hidden: !r.active,
+      cells: range(1, nPeriods).map(p => {
+        const list = mine.filter(b => b.p1 <= p && p <= b.p2);
+        return { p, list, conflict: list.length > 1, allowed: !r.periods?.length || r.periods.includes(p) };
+      })
+    };
+  });
+}
+
+/* 그 교시에 비어 있는 특별실 (사용 중이고, 그 교시 예약 가능하고, 예약이 없는 곳) */
+export function freeRooms(rooms, bookings, date, p) {
+  return rooms.filter(r => r.active && (!r.periods?.length || r.periods.includes(p))
+    && !bookings.some(b => b.roomId === r.id && b.date === date && b.p1 <= p && p <= b.p2));
+}
+
+/* 이용률: 날짜들(휴일 뺀 평일) × 예약 가능 교시 중 예약된 칸의 비율 → [{ room, used, total, pct }] */
+export function roomUsage(rooms, bookings, dates) {
+  return rooms.filter(r => r.active).map(r => {
+    const ps = r.periods?.length ? r.periods : [];
+    const total = dates.length * ps.length;
+    const used = new Set();
+    bookings.filter(b => b.roomId === r.id && dates.includes(b.date))
+      .forEach(b => range(b.p1, b.p2).forEach(p => { if (ps.includes(p)) used.add(`${b.date}|${p}`); }));
+    return { room: r, used: used.size, total, pct: total ? Math.round(used.size / total * 100) : 0 };
+  });
+}
+
+/* 지금 몇 교시인지: 교시 시간 안이면 그 교시, 쉬는 시간이면 다음 교시, 끝났으면 null. hm: '13:30' */
+export function currentPeriod(settings, hm) {
+  const t = toMin(hm);
+  for (const p of settings.periods || []) if (t < toMin(p.end)) return p.no;
+  return null;
+}
+
+/* 예약 칸 글자 "6학년 체육" 옆에 붙는 사람·학년 */
+export function bookingOwner(b) {
+  return b.eventId ? (b.createdByName || '일정') : (b.createdByName || '');
 }

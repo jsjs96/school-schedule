@@ -171,6 +171,7 @@ test('특별실: 추가, 순서, 숨기기, 수정, 지우기(예약 있으면 �
   await rows.filter({ hasText: '미술실' }).locator('[data-act="active"]').click();
   await sheet(page).locator('[name=note]').fill('공사 중');
   await sheet(page).locator('[data-save]').click();
+  await sheet(page).waitFor({ state: 'detached' });
   await rows.filter({ hasText: '미술실' }).locator('[data-act="active"]', { hasText: '숨김 · 공사 중' }).waitFor();
   // 수정: 교시 바꾸기
   await rows.filter({ hasText: '강당' }).locator('[data-act="edit"]').click();
