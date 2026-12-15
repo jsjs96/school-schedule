@@ -4,12 +4,13 @@
  * 하는 일
  *  1) 앱 → 문서: 앱에서 일정을 저장·수정·삭제하면 앱이 이 스크립트(웹 앱 주소)를 불러요.
  *     그 날짜의 칸(주간계획 "주요 교육 활동"·"근무상황", 월간계획 "주요 행사"·"담당")을 다시 써요.
- *     - 주간계획은 "*제목" + " -교시, 대상, 장소" 두 줄, 근무상황은 "*이름(시각, 장소)" 형식이에요(앱이 만들어 보내요).
+ *     - 주간계획은 "*제목" + " -교시, 대상, 장소" 두 줄, 근무상황은 "*이름(시각, 장소)", 월간계획은 "*제목(교시, 대상, 장소)" 한 줄 + 담당 칸에 일정마다 이름 한 줄이에요(앱이 만들어 보내요).
  *     - 휴일 줄(앱 달력의 휴일 이름과 같은 "*삼일절")은 지우지 않아요. 줄 단위로 바꿔서 남는 줄의 서식(빨간 글씨 등)은 그대로예요.
  *     - 사람이 문서에 직접 넣은 줄도 남겨 둬요(앱이 "문서에서 바뀐 것"으로 알려 줘요).
  *  2) 문서 → 앱 (확인 후 반영): 10분마다 문서 표를 읽어서, 앱이 마지막으로 쓴 내용과 다른 칸을
  *     Firestore의 docChanges에 올려요. 앱에서 사람이 보고 "반영" 또는 "무시"를 눌러요.
  *  3) 문서 검사: 주간·월간계획 표에서 빠진 날짜, 요일이 틀린 칸을 찾아요.
+ *  4) 탭 목록(tabs): 앱 달력의 "월간계획 문서" 링크가 그 달 탭으로 열리게 탭 이름과 id를 알려 줘요.
  *
  * 설치 (한 번만, 앱의 관리자 › 문서 연동 탭에도 같은 안내가 있어요)
  *  1) https://script.google.com 에서 "새 프로젝트" → 이 파일 내용을 통째로 붙여 넣고 저장해요.
@@ -21,7 +22,7 @@
  * 문서 ID·Firebase 정보는 앱이 부를 때마다 보내 줘요(이 파일에는 학교 정보를 적지 않아요).
  */
 
-var GAS_VERSION = '12';
+var GAS_VERSION = '13';
 
 /* ======================= 순수 도우미 (시험 가능) ======================= */
 
@@ -162,13 +163,21 @@ function allTabs(doc) {
   var out = [];
   var walk = function (tabs) {
     tabs.forEach(function (t) {
-      try { out.push({ title: t.getTitle(), body: t.asDocumentTab().getBody() }); } catch (e) { /* 문서 탭이 아님 */ }
+      try { out.push({ title: t.getTitle(), id: t.getId ? t.getId() : '', body: t.asDocumentTab().getBody() }); } catch (e) { /* 문서 탭이 아님 */ }
       walk(t.getChildTabs ? t.getChildTabs() : []);
     });
   };
   if (doc.getTabs) walk(doc.getTabs());
   if (!out.length) out.push({ title: '', body: doc.getBody() });
   return out;
+}
+
+/* 앱 달력 옆에 문서를 띄울 때 그 달 탭으로 열려고: 설정에 있는 문서만 [{ title, id }] */
+function docTabs(docId) {
+  var cfg = config(), ids = [cfg.monthlyDocId].concat(Object.keys(cfg.weeklyDocIds || {}).map(function (k) { return cfg.weeklyDocIds[k]; }));
+  if (!docId || ids.indexOf(docId) < 0) throw new Error('설정에 없는 문서예요.');
+  var doc = DocumentApp.openById(docId);
+  return allTabs(doc).filter(function (t) { return t.id; }).map(function (t) { return { title: t.title, id: t.id }; });
 }
 
 function rowTexts(row) { var a = []; for (var c = 0; c < row.getNumCells(); c++) a.push(row.getCell(c).getText()); return a; }
@@ -265,6 +274,7 @@ function doPost(e) {
     if (req.action === 'ping') return json({ ok: true, version: GAS_VERSION, triggers: ScriptApp.getProjectTriggers().length });
     if (req.action === 'write') return json({ ok: true, version: GAS_VERSION, results: writeDays(req.days || [], !!req.clean) });
     if (req.action === 'check') return json({ ok: true, version: GAS_VERSION, issues: checkDocs() });
+    if (req.action === 'tabs') return json({ ok: true, version: GAS_VERSION, tabs: docTabs(req.docId) });
     if (req.action === 'scan') return json({ ok: true, version: GAS_VERSION, found: scanChanges() });
     return json({ ok: false, error: '모르는 요청이에요: ' + req.action });
   } catch (err) {

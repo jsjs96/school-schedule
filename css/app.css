@@ -613,3 +613,53 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .tt-it em { font-style: normal; font-size: 11px; margin-left: 4px; padding: 0 4px; border-radius: 4px; background: rgba(22, 90, 73, .1); color: #165A49; }
 .field-inline { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; }
 .field-inline .input { width: auto; min-width: 180px; }
+
+/* ---------- 내 과목 시간표: 여러 과목 고르기 ---------- */
+.sub-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.sub-chip { min-height: 40px; border: 1px solid var(--line-strong); background: #fff; border-radius: 20px; padding: 0 14px; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; color: #3C4248; }
+.sub-chip small { font-size: 11px; color: var(--muted); }
+.sub-chip[aria-pressed="true"] { background: var(--green); border-color: var(--green); color: #fff; font-weight: 700; }
+.sub-chip[aria-pressed="true"] small { color: #CFE6DD; }
+.sub-chip:hover { border-color: #9DB5AB; }
+.sub-all { min-height: 40px; }
+.sub-tag { display: inline-block; background: var(--ok-bg); color: var(--green); border-radius: 6px; padding: 1px 8px; font-size: 14px; }
+.ms-ins, .ms-outs { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.ms-in textarea { min-height: 56px; resize: vertical; }
+.ms-grids.multi .ms-outs { position: sticky; top: 12px; align-self: start; }
+.ms-sembar { margin-bottom: -4px; }
+.ms-subblock { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+.og-c.many { flex-direction: column; gap: 2px; }
+.og-c.many .tt-it { padding: 3px 2px; font-size: 12px; }
+@media (max-width: 1199px) { .ms-subblock { grid-template-columns: 1fr; } }
+@media (max-width: 899px) { .ms-grids.multi .ms-outs { position: static; } }
+
+/* 달력 옆 월간계획 문서 링크 */
+.doc-link { text-decoration: none; color: var(--green); font-weight: 700; gap: 6px; }
+.doc-link:hover { background: var(--ok-bg); border-color: #A9CBBE; }
+
+/* ---------- 움직임 (살짝) ---------- */
+@keyframes fade-up { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
+@keyframes slide-up { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.content { animation: fade-up .32s cubic-bezier(.2, .7, .2, 1) both; }
+.modal-back, .sheet-back { animation: fade-in .18s ease-out both; }
+.modal, .sheet { animation: pop-in .24s cubic-bezier(.2, .8, .2, 1) both; }
+.toast { animation: toast-in .24s cubic-bezier(.2, .8, .2, 1) both; }
+.btn, .pill, .sub-chip, .icon-btn, .seg-btns button, .cal-cell, .chip-ev, .ev-card, .card, .ig-in, .og-c, .input {
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .2s ease, transform .12s ease, opacity .16s ease;
+}
+.btn:active:not(:disabled), .pill:active, .sub-chip:active, .icon-btn:active, .seg-btns button:active { transform: scale(.97); }
+.btn-primary:hover:not(:disabled), .btn-green:hover:not(:disabled) { box-shadow: 0 4px 12px rgba(217,130,43,.25); }
+.btn-green:hover:not(:disabled) { box-shadow: 0 4px 12px rgba(22,90,73,.25); }
+.ev-card:hover { box-shadow: 0 4px 14px rgba(20,56,47,.08); }
+.cal-cell .chip-ev { transform-origin: left center; }
+.cal-cell:hover .chip-ev { transform: translateX(1px); }
+.ms-in, .ms-subblock { animation: fade-up .26s cubic-bezier(.2, .7, .2, 1) both; }
+@media (max-width: 899px) {
+  .sheet { animation: slide-up .28s cubic-bezier(.2, .8, .2, 1) both; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}

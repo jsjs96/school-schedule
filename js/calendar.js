@@ -1,4 +1,5 @@
-/* 달력 화면 (목업 Main.dc.html): 월간 달력 + 오른쪽 그날 일정, 목록 보기, 보기 범위 거르기 */
+/* 달력 화면 (목업 Main.dc.html): 월간 달력 + 오른쪽 그날 일정, 목록 보기, 보기 범위 거르기
+   "월간계획" 단추: 월간계획 구글 문서를 새 창에서 그 달 탭으로 열어요 */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
 const [S, U, store, A, FORM, C] = await Promise.all([
   import(`./schema.js?v=${V}`), import(`./ui.js?v=${V}`), import(`./store.js?v=${V}`),
@@ -41,6 +42,7 @@ export function mount(el) {
     <div class="filters" role="group" aria-label="보기 범위">
       ${FILTERS.map(([k, l]) => `<button type="button" class="pill" data-filter="${k}" style="--c:${k === 'all' ? '#165A49' : U.SCOPE_COLOR[k][1]}">${l}</button>`).join('')}
     </div>
+    <a class="btn btn-sm doc-link" data-doclink target="_blank" rel="noopener" hidden>월간계획 문서 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span class="sr">(새 창)</span></a>
     <button type="button" class="btn btn-primary" data-add>+ 일정 추가</button>
   </header>
   <div class="cal-body">
@@ -118,6 +120,24 @@ export function mount(el) {
     }
   }
 
+  /* 월간계획 문서 링크: 문서 ID는 settings/docs, 그 달 탭은 앱스 스크립트에 물어봐요(못 받으면 첫 탭) */
+  let docInfo = null, linkSeq = 0;
+  async function drawDocLink() {
+    const a = $('[data-doclink]', el), seq = ++linkSeq;
+    const m = +mem.ym.slice(5, 7);
+    try {
+      const DS = await import(`./docsync.js?v=${V}`);
+      if (!docInfo) docInfo = await DS.docsSettings();
+      if (seq !== linkSeq) return;
+      if (!docInfo.monthlyDocId) { a.hidden = true; return; }
+      a.href = DS.docUrl(docInfo.monthlyDocId, '', 'edit');
+      a.title = `${m}월 월간계획을 새 창에서 열어요`;
+      a.hidden = false;
+      const tab = DS.monthTabId(await DS.docTabs(docInfo.monthlyDocId), m);
+      if (seq === linkSeq && tab) a.href = DS.docUrl(docInfo.monthlyDocId, tab, 'edit');
+    } catch (x) { console.warn(x); }
+  }
+
   function drawSide(byDate, settings) {
     const side = $('[data-side]', el);
     const list = C.sortDay(byDate[mem.sel] || [], settings);
@@ -128,7 +148,7 @@ export function mount(el) {
 
   function go(ym, sel) {
     mem.ym = ym; mem.sel = sel || (ym === today.slice(0, 7) ? today : `${ym}-01`);
-    rewatch(); draw();
+    rewatch(); draw(); drawDocLink();
   }
 
   el.addEventListener('click', (e) => {
@@ -150,6 +170,6 @@ export function mount(el) {
   });
 
   const off = store.on((what) => { if (what === 'rooms' || what === 'settings' || what === 'staff') draw(); });
-  rewatch(); draw();
+  rewatch(); draw(); drawDocLink();
   return () => { unwatch?.(); off(); };
 }

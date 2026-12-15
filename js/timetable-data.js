@@ -5,7 +5,7 @@ const V = new URL(import.meta.url).searchParams.get('v') || '0';
 const [{ db, F }, S] = await Promise.all([import(`./firebase.js?v=${V}`), import(`./schema.js?v=${V}`)]);
 
 /* 시간표 대조·내 과목 시간표가 같이 써요: 보던 주·과목을 기억해요 */
-export const mem = { week: null, subjectId: null, tab: 'week', sem: 'sem1', grade: 0 };
+export const mem = { week: null, subjectId: null, subjectIds: null, tab: 'week', sem: 'sem1', grade: 0 };
 
 const mapBy = (snap) => Object.fromEntries(snap.docs.map(d => [d.data().subjectId, { id: d.id, ...d.data() }]));
 const auditRef = () => F.doc(F.collection(db, S.COL.audit));

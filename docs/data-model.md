@@ -65,6 +65,7 @@
   //    { type: 'clock', start: '14:00', end: '15:00' }   // 시각 직접 입력 → 겹치는 교시로 봐요
   grades: [3, 4],              // 대상 학년. [] = 학년 없음(학부모·교직원 행사), 전체 = [1..6]
   target: null,                // 주간계획에 쓸 대상 글자(예: 전 교직원, 신입생). null이면 학년에서 만들어요(3~6학년, 전교생)
+  owner: null,                 // 월간계획 "담당" 칸에 쓸 이름. null이면 등록한 사람(createdByName)
   classImpact: 'drop',         // 'drop' 수업 빠짐 | 'keep' 행사만 | null(학년 없음)
   place: { type: 'room', roomId: '...' },   // 'none' | 'room' | 'classroom' | 'text'(+ text)
   scope: 'school',             // 'school' 전교 | 'grade' 학년 | 'dept' 부서 (근무상황·휴일은 null)

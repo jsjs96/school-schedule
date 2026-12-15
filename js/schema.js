@@ -223,6 +223,7 @@ export function normalizeEvent(input) {
     time,
     grades,                                         // [] = 학년 없음(학부모·교직원 행사)
     target: kind === 'event' ? (String(input.target || '').trim().slice(0, 40) || null) : null,   // 문서에 쓸 대상 (비우면 학년에서)
+    owner: kind === 'event' ? (String(input.owner || '').trim().slice(0, 20) || null) : null,     // 월간계획 "담당" 칸 (비우면 등록한 사람)
     classImpact: grades.length ? (input.classImpact === 'drop' ? 'drop' : 'keep') : null,
     place,
     scope: kind === 'event' ? (input.scope || 'school') : null,
@@ -328,7 +329,7 @@ export function diffFields(before = {}, after = {}) {
   return out;
 }
 
-export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', target: '대상', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
+export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', target: '대상', owner: '담당자', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
   name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
@@ -669,7 +670,11 @@ export function ttDayOff(date, settings, holidays = []) {
 /* 한 주의 수업 목록 (겹침 계산 전).
    subjects: [{ id, name, teacherId, teacherName }], bases: { 과목id: 기초 문서 }, weeks: { 과목id: 주별 문서 }
    events: 그 주(또는 그보다 넓은) 일정들. holiday → 쉬는 날, event의 classImpact 'drop' → 그 학년 수업 빠짐
-   override: { subjectId, entry } 저장 전 입력을 미리 볼 때 */
+   override: { subjectId, entry } 또는 그 목록 — 저장 전 입력을 미리 볼 때 (여러 과목을 함께 고칠 때는 목록) */
+function overrideEntry(override, id) {
+  const o = (Array.isArray(override) ? override : override ? [override] : []).find(x => x.subjectId === id);
+  return o ? (o.entry || {}) : null;
+}
 export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, events = [], rooms = [], week, override = null }) {
   const monday = weekMonday(week, settings);
   const dates = range(0, 4).map(i => addDays(monday, i));
@@ -681,7 +686,7 @@ export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, even
   for (const sub of subjects) {
     const base = bases[sub.id] || {};
     const baseRoom = base.roomId ? rooms.find(r => r.id === base.roomId) || null : null;
-    const entry = (override && override.subjectId === sub.id ? override.entry : weeks[sub.id]?.weeks?.[String(week)]) || {};
+    const entry = (overrideEntry(override, sub.id) || weeks[sub.id]?.weeks?.[String(week)]) || {};
     const cells = entry.cells || {}, closed = entry.closed || [];
     dates.forEach((date, d) => {
       if (off[d]) return;
@@ -763,7 +768,7 @@ export function ttWeek(args) {
   const dropped = lessons.filter(l => l.dropGrades.length && !l.closed).sort((a, b) => a.d - b.d || a.p - b.p);
   const hours = Object.fromEntries(subjects.map(s => [s.id, lessons.filter(l => l.subjectId === s.id).reduce((n, l) => n + l.liveGrades.length, 0)]));
   const memos = subjects.map(s => {
-    const e = (override && override.subjectId === s.id ? override.entry : weeks[s.id]?.weeks?.[String(week)]) || {};
+    const e = (overrideEntry(override, s.id) || weeks[s.id]?.weeks?.[String(week)]) || {};
     return { subject: s, memo: String(e.memo || '').trim() };
   }).filter(m => m.memo);
   return { monday, dates, off, cells, lessons, events: evs, conflicts, dropped, hours, memos };
@@ -882,11 +887,27 @@ export function docSpanLabel(start, end) {
     -3~4교시, 특수교육대상학생, 봉강관
    시각 직접 입력은 시작 시각만("14:00"), 종일은 시간 없이, 여러 날은 첫날에만 기간을 붙여요. */
 export function docActLines(ev, settings, rooms = [], span = null) {
-  const t = ev.time || {};
-  const time = t.type === 'period' ? (t.p1 === t.p2 ? `${t.p1}교시` : `${t.p1}~${t.p2}교시`) : t.type === 'clock' ? t.start : '';
-  const parts = [span ? docSpanLabel(span.start, span.end) : '', time, targetLabel(ev), docPlace(ev, rooms)].filter(Boolean);
+  const parts = docParts(ev, rooms, span ? docSpanLabel(span.start, span.end) : '');
   return [`*${ev.title}`, ...(parts.length ? [` -${parts.join(', ')}`] : [])];
 }
+/* 문서 줄의 자세한 부분: [기간, 시간, 대상, 장소] (빈 것은 빼요) */
+function docParts(ev, rooms, spanLabel) {
+  const t = ev.time || {};
+  const time = t.type === 'period' ? (t.p1 === t.p2 ? `${t.p1}교시` : `${t.p1}~${t.p2}교시`) : t.type === 'clock' ? t.start : '';
+  return [spanLabel, time, targetLabel(ev), docPlace(ev, rooms)].filter(Boolean);
+}
+/* 월간계획 기간: 첫날 줄에 끝날만 → "~28일" (달이 바뀌면 "~4/2") */
+export function docMonthSpanLabel(start, end) {
+  if (!start || !end || start === end) return '';
+  return start.slice(0, 7) === end.slice(0, 7) ? `~${+end.slice(8, 10)}일` : `~${+end.slice(5, 7)}/${+end.slice(8, 10)}`;
+}
+/* 월간계획 "주요 행사"에 들어갈 일정 하나 (한 줄): "*특수학급놀이체육(3~4교시, 특수교육대상학생, 봉강관)"
+   담당 칸에는 일정마다 담당자 한 줄씩 같은 차례로 써요(ev.owner, 비우면 등록한 사람). */
+export function docMonthLine(ev, settings, rooms = [], span = null) {
+  const parts = docParts(ev, rooms, span ? docMonthSpanLabel(span.start, span.end) : '');
+  return `*${ev.title}${parts.length ? `(${parts.join(', ')})` : ''}`;
+}
+export const docOwner = (ev) => ev.owner || ev.createdByName || '';
 
 /* 주간계획 "근무상황": 출장만, 같은 시각·장소는 한 줄로 → "*교감, 김공선(14:00~16:40, 황금초)" */
 export function docDutyLines(duties, settings, rooms = []) {
@@ -906,21 +927,20 @@ export function docDutyLines(duties, settings, rooms = []) {
 
 /* 한 날짜의 일정들 → 문서 칸별 줄. 시간순.
    - 주간계획: 위의 두 줄 형식. 여러 날 일정(groupId)은 spans[groupId] = { start, end }의 첫날에만 써요.
-   - 월간계획: 한 줄 형식(docLine) 그대로.
+   - 월간계획: 한 줄 형식(docMonthLine), 담당 칸은 일정마다 한 줄씩. 여러 날 일정은 첫날에만.
    - holidays: 그날 휴일 이름. 앱스 스크립트가 문서의 "*삼일절" 같은 줄을 지우지 않는 데 써요. */
 export function docDayLines(events, settings, rooms = [], spans = {}) {
   const sorted = [...events].filter(e => e.kind !== 'holiday')
     .sort((a, b) => startMinute(a.time, settings) - startMinute(b.time, settings) || String(a.title).localeCompare(String(b.title), 'ko'));
-  const line = (e) => docLine(e, settings, placeLabel(e.place, rooms));
   const spanOf = (e) => (e.groupId && spans[e.groupId]) || null;
   const firstDay = (e) => !spanOf(e) || spanOf(e).start === e.date;
-  const mon = sorted.filter(e => e.kind === 'event' && e.docSync?.monthly);
+  const mon = sorted.filter(e => e.kind === 'event' && e.docSync?.monthly && firstDay(e));
   return {
     weekly: {
       act: sorted.filter(e => e.kind === 'event' && e.docSync?.weekly && firstDay(e)).flatMap(e => docActLines(e, settings, rooms, spanOf(e))),
       duty: docDutyLines(sorted.filter(e => e.kind === 'duty' && e.docSync?.weekly), settings, rooms)
     },
-    monthly: { event: mon.map(line), owner: [...new Set(mon.map(e => e.dept).filter(Boolean))] },
+    monthly: { event: mon.map(e => docMonthLine(e, settings, rooms, spanOf(e))), owner: mon.map(docOwner) },
     holidays: events.filter(e => e.kind === 'holiday').map(e => e.title)
   };
 }
@@ -952,27 +972,42 @@ const splitTop = (s) => {
 /* 문서 항목 → 일정 입력에 미리 채울 값
    새 형식 "*특수학급 놀이체육 -3~4교시, 특수교육대상학생, 봉강관" (docItems로 합친 것)
    옛 형식 "14:10~15:40(6~7교시) 학부모 총회(강당)" */
+/* "3~4교시, 대상, 장소" 같은 자세한 부분 읽기. 기간("21일~28일", "~28일")은 빼요.
+   하나만 남으면 사람처럼 보이는 말(…학년, …학생, 교직원, 학부모 등)은 대상, 아니면 장소로 봐요. */
+const LOOKS_PEOPLE = /(학년|학생|생|교직원|교원|교사|담임|학부모|위원|임원|직원|대상|전교생|가족|강사)$/;
+function detailParse(title, detail, n) {
+  let time = { type: 'allDay' };
+  const tokens = splitTop(detail).filter(tk => !/^(\d{1,2}(일|\/\d{1,2})\s*)?~\s*\d{1,2}(일|\/\d{1,2})$/.test(tk));
+  const tk = tokens[0] || '';
+  const pm = tk.match(/^(\d{1,2})(?:\s*~\s*(\d{1,2}))?교시$/);
+  const cm = tk.match(/^(\d{1,2}:\d{2})(?:\s*~\s*(\d{1,2}:\d{2}))?$/);
+  if (pm && +pm[1] <= n && +(pm[2] || pm[1]) <= n) { time = { type: 'period', p1: +pm[1], p2: +(pm[2] || pm[1]) }; tokens.shift(); }
+  else if (cm) {
+    const hm = (x) => x.padStart(5, '0');
+    const start = hm(cm[1]);
+    const end = cm[2] ? hm(cm[2]) : (() => { const m = Math.min(toMin(start) + 60, 23 * 60 + 59); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; })();
+    time = { type: 'clock', start, end };
+    tokens.shift();
+  }
+  let place = '', target = '';
+  if (tokens.length >= 2) { place = tokens[tokens.length - 1]; target = tokens.slice(0, -1).join(', '); }
+  else if (tokens.length === 1) { if (LOOKS_PEOPLE.test(tokens[0])) target = tokens[0]; else place = tokens[0]; }
+  return { title, time, place, target };
+}
+
 export function parseDocLine(line, settings) {
   const n = (settings.periods || []).length;
   const item = String(line || '').trim().replace(/^\*/, '').trim();
   const nm = item.match(/^(.*?)\s+-\s*(.+)$/);
-  if (nm) {
-    let time = { type: 'allDay' };
-    const tokens = splitTop(nm[2]).filter(tk => !/^\d{1,2}(일|\/\d{1,2})\s*~\s*\d{1,2}(일|\/\d{1,2})$/.test(tk));   // 기간은 빼요
-    const tk = tokens[0] || '';
-    const pm = tk.match(/^(\d{1,2})(?:\s*~\s*(\d{1,2}))?교시$/);
-    const cm = tk.match(/^(\d{1,2}:\d{2})(?:\s*~\s*(\d{1,2}:\d{2}))?$/);
-    if (pm && +pm[1] <= n && +(pm[2] || pm[1]) <= n) { time = { type: 'period', p1: +pm[1], p2: +(pm[2] || pm[1]) }; tokens.shift(); }
-    else if (cm) {
-      const hm = (x) => x.padStart(5, '0');
-      const start = hm(cm[1]);
-      const end = cm[2] ? hm(cm[2]) : (() => { const m = Math.min(toMin(start) + 60, 23 * 60 + 59); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; })();
-      time = { type: 'clock', start, end };
-      tokens.shift();
+  if (nm) return detailParse(nm[1].trim(), nm[2], n);
+  // 월간계획 새 형식: "제목(3~4교시, 대상, 장소)" (예전 형식은 시각으로 시작해요)
+  if (!/^\d{1,2}:\d{2}/.test(item)) {
+    const close = item.lastIndexOf(')');
+    if (close === item.length - 1) {
+      let depth = 0, open = -1;
+      for (let i = close; i >= 0; i--) { if (item[i] === ')') depth++; else if (item[i] === '(' && !--depth) { open = i; break; } }
+      if (open > 0) return detailParse(item.slice(0, open).trim(), item.slice(open + 1, close), n);
     }
-    const place = tokens.length >= 2 ? tokens[tokens.length - 1] : '';
-    const target = (tokens.length >= 2 ? tokens.slice(0, -1) : tokens).join(', ');
-    return { title: nm[1].trim(), time, place, target };
   }
   let s = item;
   let time = { type: 'allDay' };

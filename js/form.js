@@ -167,6 +167,10 @@ export function openEventForm(opts = {}) {
           <b>구글 문서에 자동 입력</b>
           <label class="check"><input type="checkbox" name="docWeekly" ${ev ? (ev.docSync?.weekly ? 'checked' : '') : 'checked'}> <span data-doc-weekly>주간계획</span></label>
           <label class="check" data-show="event"><input type="checkbox" name="docMonthly" ${ev?.docSync?.monthly ? 'checked' : ''}> <span data-doc-monthly>월간계획</span></label>
+          <div class="field" data-owner-field hidden>
+            <label for="${id}owner">담당자 <span class="muted">· 월간계획 "담당" 칸</span></label>
+            <input class="input" id="${id}owner" name="owner" maxlength="20" autocomplete="off" placeholder="비우면 등록한 사람(${esc(ev?.createdByName || user.name)})" value="${esc(ev?.owner || '')}">
+          </div>
           <p class="preview" data-preview></p>
           <p class="hint">저장하면 문서의 그 날짜 칸에 써요. 결과는 일정 카드에서 볼 수 있어요.</p>
         </section>
@@ -198,6 +202,7 @@ export function openEventForm(opts = {}) {
           : timeType === 'clock' ? { type: 'clock', start: val('start'), end: val('end2') } : { type: 'allDay' },
         grades,
         target: val('target'),
+        owner: val('owner'),
         classImpact: form.querySelector('[name=impact]:checked')?.value || 'keep',
         place: ps.startsWith('room:') ? { type: 'room', roomId: ps.slice(5) } : ps === 'text' ? { type: 'text', text: val('placeText') } : { type: ps },
         scope: val('scope'),
@@ -238,7 +243,7 @@ export function openEventForm(opts = {}) {
       const multiBox = $('[data-multi]', form);
       if (multiBox) multiBox.hidden = !checked('multi');
       // 문서 미리보기
-      const ne = S.normalizeEvent({ ...inp, date: inp.date });
+      const ne = { ...S.normalizeEvent({ ...inp, date: inp.date }), createdByName: ev?.createdByName || user.name };
       const dl = S.isValidYmd(inp.date) ? S.docDateLabel(inp.date) : '';
       $('[data-doc-weekly]', form).textContent = `주간계획 · ${dl} 칸 · ${kind === 'duty' ? '근무상황' : '주요 교육 활동'}`;
       $('[data-doc-monthly]', form).textContent = `월간계획 · ${inp.date ? +inp.date.slice(5, 7) + '월' : ''} · 주요 행사`;
@@ -247,7 +252,8 @@ export function openEventForm(opts = {}) {
       const wLines = kind === 'duty' ? S.docDutyLines([ne], settings, rooms) : S.docActLines(ne, settings, rooms, span);
       const prev = [];
       if (inp.docSync.weekly) prev.push(kind === 'duty' && !wLines.length ? `주간계획에는 ${esc(ne.dutyType || '')}을(를) 쓰지 않아요 (출장만 써요)` : `주간계획 · ${esc(dl)} 칸에<br><b class="pre">${wLines.map(esc).join('<br>')}</b>`);
-      if (inp.docSync.monthly && kind === 'event') prev.push(`월간계획에 <b>${esc(S.docLine(ne, settings, S.placeLabel(ne.place, rooms)))}</b>`);
+      if (inp.docSync.monthly && kind === 'event') prev.push(`월간계획 · ${+inp.date.slice(8, 10)}일 칸에<br><b class="pre">${esc(S.docMonthLine(ne, settings, rooms, span))}</b> <span class="muted">· 담당 ${esc(S.docOwner(ne))}</span>`);
+      $('[data-owner-field]', form).hidden = !(inp.docSync.monthly && kind === 'event');
       $('[data-preview]', form).innerHTML = dl && ne.title ? prev.join('<br>') : '';
       $('[data-preview]', form).hidden = !$('[data-preview]', form).innerHTML;
       // 특별실 확인 (잠깐 기다렸다가)

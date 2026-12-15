@@ -41,7 +41,7 @@ async function openAs(name, pw, route, opts = PC) {
 }
 const until = async (fn, ms = 5000) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('시간 초과'); await new Promise(r => setTimeout(r, 100)); } };
 const cell = (page, d, p) => page.locator(`.tt-cell[data-cell="${d}-${p}"]`);
-const inp = (page, d, p) => page.locator(`.ig-in[data-k="${d}-${p}"]`);
+const inp = (page, d, p) => page.locator(`.ig-in[data-k$="|${d}-${p}"]`);
 const out = (page, d, p) => page.locator(`[data-out-cell="${d}-${p}"]`);
 const audits = async () => (await getDocs(collection(db, 'auditLog'))).docs.map(d => d.data());
 
@@ -83,7 +83,7 @@ test('내 과목 시간표: 주별 입력 → 실제 수업·겹침 상대 미�
   const { ctx, page, errors } = await openAs('박서윤', '1111', 'mysubject');
   await inp(page, 0, 1).waitFor();
   assert.equal(await page.locator('[data-h1]').innerText(), '내 과목 시간표');
-  assert.equal(await page.locator('[data-subject]').inputValue(), 'sci');
+  assert.deepEqual(await page.locator('[data-sub][aria-pressed="true"]').evaluateAll(l => l.map(b => b.dataset.sub)), ['sci']);
   assert.equal(await inp(page, 0, 1).getAttribute('placeholder'), '3과학');
   assert.equal(await page.locator('[data-partner]').innerText().then(t => t.includes('겹치는 곳이 없어요')), true);
   // 5과학을 목 6교시 → 3교시로 (5체육과 겹침)
@@ -102,9 +102,9 @@ test('내 과목 시간표: 주별 입력 → 실제 수업·겹침 상대 미�
   await inp(page, 4, 1).fill('');
   assert.ok(await page.locator('[data-cell-err]').isHidden());
   // 월 휴업 + 메모 → 저장
-  await page.locator('[data-closed="0"]').check();
+  await page.locator('[data-closed$="|0"]').check();
   assert.match(await out(page, 0, 1).locator('.tt-it').getAttribute('class'), /closed/);
-  await page.fill('[data-memo]', '과학실 점검');
+  await page.fill('textarea[data-memo]', '과학실 점검');
   await page.locator('[data-save]').click();
   await page.locator('#toast', { hasText: '저장했어요.' }).waitFor();
   const w = await until(async () => (await getDoc(doc(db, 'timetableWeeks/2027_sci'))).data());
@@ -122,8 +122,8 @@ test('내 과목 시간표: 주별 입력 → 실제 수업·겹침 상대 미�
   await inp(page, 3, 3).waitFor();
   assert.equal(await inp(page, 3, 3).inputValue(), '5과학');
   await inp(page, 3, 3).fill(''); await inp(page, 3, 6).fill('');
-  await page.locator('[data-closed="0"]').uncheck();
-  await page.fill('[data-memo]', '');
+  await page.locator('[data-closed$="|0"]').uncheck();
+  await page.fill('textarea[data-memo]', '');
   await page.locator('[data-save]').click();
   await until(async () => !(await getDoc(doc(db, 'timetableWeeks/2027_sci'))).data().weeks['2']);
   await until(async () => (await audits()).some(x => x.summary === '과학 시간표 2주(3/8~3/12) 입력 지움'));
@@ -151,16 +151,16 @@ test('내 과목 시간표: 저장 안 하고 다른 주로 가면 물어봐요,
   assert.equal(await inp(page, 1, 1).inputValue(), '');
   // 기초시간표
   await page.locator('[data-tab="base"]').click();
-  await page.locator('.ig-in[data-k="sem1:0-1"]').waitFor();
-  assert.equal(await page.locator('.ig-in[data-k="sem1:0-1"]').inputValue(), '3과학');
-  await page.locator('.ig-in[data-k="sem1:1-2"]').fill('x');
+  await page.locator('.ig-in[data-k$="|sem1:0-1"]').waitFor();
+  assert.equal(await page.locator('.ig-in[data-k$="|sem1:0-1"]').inputValue(), '3과학');
+  await page.locator('.ig-in[data-k$="|sem1:1-2"]').fill('x');
   assert.match(await page.locator('[data-cell-err]').innerText(), /기초시간표에는 'x'를 쓰지 않아요/);
-  await page.locator('.ig-in[data-k="sem1:1-2"]').fill('1,2과학');
+  await page.locator('.ig-in[data-k$="|sem1:1-2"]').fill('1,2과학');
   assert.equal(await page.locator('[data-count]').innerText(), '주당 1학년 1시간 · 2학년 1시간 · 3학년 2시간 · 5학년 1시간');
-  await page.fill('[data-target="5"]', '34');
+  await page.fill('[data-target$="|5"]', '34');
   await page.locator('[data-sem="sem2"]').click();
   await page.locator('[data-copy]').click();
-  assert.equal(await page.locator('.ig-in[data-k="sem2:1-2"]').inputValue(), '1,2과학');
+  assert.equal(await page.locator('.ig-in[data-k$="|sem2:1-2"]').inputValue(), '1,2과학');
   await page.locator('[data-save]').click();
   await page.locator('#toast', { hasText: '저장했어요.' }).waitFor();
   const b = await until(async () => { const x = (await getDoc(doc(db, 'timetableBase/2027_sci'))).data(); return x.targets['5'] ? x : null; });
@@ -177,11 +177,17 @@ test('내 과목 시간표: 저장 안 하고 다른 주로 가면 물어봐요,
 test('권한: 다른 과목은 보기만, 관리자는 모든 과목 고치기, 휴대폰 화면', async () => {
   let { ctx, page, errors } = await openAs('강민호', '2222', 'mysubject');
   await inp(page, 0, 1).waitFor();
-  assert.equal(await page.locator('[data-subject]').inputValue(), 'pe');
+  assert.equal(await page.locator('[data-sub="pe"]').getAttribute('aria-pressed'), 'true');
   assert.ok(await page.locator('[data-save]').isVisible());
-  await page.selectOption('[data-subject]', 'sci');
-  await page.locator('[data-ro]', { hasText: '보기만 할 수 있어요' }).waitFor();
-  assert.ok(await inp(page, 0, 1).isDisabled());
+  // 과학도 함께 고르면: 체육은 고치고 과학은 보기만
+  await page.locator('[data-sub="sci"]').click();
+  await page.locator('[data-ro]', { hasText: '보기만 할 수 있어요: 과학' }).waitFor();
+  assert.ok(await page.locator('.ig-in[data-k="sci|0-1"]').isDisabled());
+  assert.ok(!(await page.locator('.ig-in[data-k="pe|0-1"]').isDisabled()));
+  assert.ok(await page.locator('[data-save]').isVisible());
+  // 체육을 빼면 과학만 → 저장 단추 없음
+  await page.locator('[data-sub="pe"]').click();
+  await page.locator('.ig-in[data-k="pe|0-1"]').waitFor({ state: 'detached' });
   assert.ok(await page.locator('[data-save]').isHidden());
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -208,9 +214,9 @@ test('수업 장소: 과목 기본 특별실·칸의 @장소 → 특별실 활�
   const { ctx, page, errors } = await openAs('박서윤', '1111', 'mysubject');
   await page.locator('[data-tab="base"]').click();
   await page.locator('select[data-room]').selectOption('lab');
-  await page.locator('.ig-in[data-k="sem1:2-3"]').fill('3과학@없는곳');
+  await page.locator('.ig-in[data-k$="|sem1:2-3"]').fill('3과학@없는곳');
   await page.locator('[data-cell-err]', { hasText: '특별실 목록에 없어요' }).waitFor();
-  await page.locator('.ig-in[data-k="sem1:2-3"]').fill('3과학@강당');
+  await page.locator('.ig-in[data-k$="|sem1:2-3"]').fill('3과학@강당');
   await page.locator('[data-save]').click();
   await page.locator('#toast', { hasText: '저장했어요.' }).waitFor();
   const b = (await getDoc(doc(db, 'timetableBase/2027_sci'))).data();
