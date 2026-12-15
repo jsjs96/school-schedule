@@ -1,2 +1,5 @@
 tests/node_modules/
 *.log
+CLAUDE.md
+mockups/
+*.zip
