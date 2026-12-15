@@ -19,9 +19,30 @@ export async function docsSettings() {
   return s.exists() ? s.data() : S.defaultDocSettings();
 }
 
-/* 앱스 스크립트가 기억해 둘 설정 (문서 ID, 학년도, Firestore에 쓸 값) */
-export function configFor(d) {
-  return { year: store.settingsOrDefault().year, weeklyDocIds: d.weeklyDocIds || {}, monthlyDocId: d.monthlyDocId || '', projectId, apiKey };
+/* 학년도의 휴일 → { 'YYYY-MM-DD': ['삼일절'] }. 앱스 스크립트가 10분마다 읽을 때 휴일 줄을 바뀐 것으로 보지 않게 해요 */
+async function holidayMap(year) {
+  const snap = await F.getDocs(F.query(F.collection(db, S.COL.events), F.where('kind', '==', 'holiday')));
+  const from = `${year}-03-01`, to = `${year + 1}-02-29`, out = {};
+  for (const e of mapDocs(snap)) if (e.date >= from && e.date <= to) (out[e.date] = out[e.date] || []).push(e.title);
+  return out;
+}
+
+/* 앱스 스크립트가 기억해 둘 설정 (문서 ID, 학년도, 휴일, Firestore에 쓸 값) */
+export async function configFor(d) {
+  const year = store.settingsOrDefault().year;
+  let holidays = {};
+  try { holidays = await holidayMap(year); } catch (e) { console.error(e); }
+  return { year, weeklyDocIds: d.weeklyDocIds || {}, monthlyDocId: d.monthlyDocId || '', holidays, projectId, apiKey };
+}
+
+/* 여러 날 일정의 기간: groupId → { start, end, dates } (그 묶음에 남아 있는 날짜로) */
+export async function groupSpans(groupIds) {
+  const out = {};
+  for (const gid of [...new Set(groupIds)].filter(Boolean)) {
+    const ds = mapDocs(await F.getDocs(F.query(F.collection(db, S.COL.events), F.where('groupId', '==', gid)))).map(e => e.date).sort();
+    if (ds.length) out[gid] = { start: ds[0], end: ds[ds.length - 1], dates: ds };
+  }
+  return out;
 }
 
 /* 앱스 스크립트 부르기. 본문을 글자로 보내서 브라우저의 사전 확인(CORS) 없이 가요. */
@@ -41,17 +62,24 @@ export async function callGas(url, body, ms = 90000) {
 }
 
 /* 날짜들의 칸을 다시 써요. clean: 문서에서 사람이 넣은 줄까지 정리 (반영을 끝낸 뒤) → { skipped } | { results } */
-export async function syncDates(dates, { clean = false } = {}) {
-  const list = [...new Set(dates)].filter(S.isValidYmd).sort();
+/* groupIds: 지운 여러 날 일정의 묶음 (남은 날 중 첫날 칸을 다시 써야 해요) */
+export async function syncDates(dates, { clean = false, groupIds = [] } = {}) {
+  let list = [...new Set(dates)].filter(S.isValidYmd).sort();
   if (!list.length) return { skipped: true };
   const d = await docsSettings();
   if (!d.gasUrl) return { skipped: true };
   const st = store.settingsOrDefault(), rooms = store.state.rooms;
   const byDate = {};
   for (const date of list) byDate[date] = await eventsOn(date);
-  const days = list.map(date => { const l = S.docDayLines(byDate[date], st, rooms); return { date, weekly: { on: true, ...l.weekly }, monthly: { on: true, ...l.monthly } }; });
+  // 여러 날 일정은 첫날 칸에만 써요 → 묶음의 첫날(과 예전 첫날)도 다시 써요
+  const gids = [...groupIds, ...Object.values(byDate).flat().map(e => e.groupId)];
+  const spans = await groupSpans(gids);
+  const more = Object.values(spans).map(s => s.start).filter(x => !list.includes(x));
+  for (const date of more) byDate[date] = await eventsOn(date);
+  list = [...list, ...more].sort();
+  const days = list.map(date => { const l = S.docDayLines(byDate[date], st, rooms, spans); return { date, holidays: l.holidays, weekly: { on: true, ...l.weekly }, monthly: { on: true, ...l.monthly } }; });
   let results = {}, error = '';
-  try { results = (await callGas(d.gasUrl, { action: 'write', clean, config: configFor(d), days })).results || {}; }
+  try { results = (await callGas(d.gasUrl, { action: 'write', clean, config: await configFor(d), days })).results || {}; }
   catch (e) { error = e.message; }
   // 일정마다 반영 상태
   const batch = F.writeBatch(db);
@@ -81,13 +109,13 @@ export async function resyncMonth(ym) {
   return syncDates(dates);
 }
 
-export async function ping(url) { const d = await docsSettings(); return callGas(url, { action: 'ping', config: configFor(d) }); }
-export async function scanNow() { const d = await docsSettings(); return callGas(d.gasUrl, { action: 'scan', config: configFor(d) }); }
+export async function ping(url) { const d = await docsSettings(); return callGas(url, { action: 'ping', config: await configFor(d) }); }
+export async function scanNow() { const d = await docsSettings(); return callGas(d.gasUrl, { action: 'scan', config: await configFor(d) }); }
 
 /* 문서 검사 → issues. 결과를 settings/docs.lastCheck에 남겨요 */
 export async function checkDocs() {
   const d = await docsSettings();
-  const r = await callGas(d.gasUrl, { action: 'check', config: configFor(d) }, 300000);
+  const r = await callGas(d.gasUrl, { action: 'check', config: await configFor(d) }, 300000);
   const issues = (r.issues || []).slice(0, 200);
   await F.setDoc(docsRef(), { lastCheck: { at: F.serverTimestamp(), issues } }, { merge: true });
   return issues;

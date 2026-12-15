@@ -103,6 +103,67 @@ test('GAS 쓰기: 날짜 칸을 찾아 다시 써요 (공휴일·사람 줄은 �
   assert.equal(w1.R[2][1].t, '09:00~09:40(1교시) 입학식(강당)');
 });
 
+/* 문단·서식까지 흉내 내는 가짜 칸 (진짜 구글 문서처럼 줄마다 문단, 색은 문단에 붙어 있어요) */
+function pcell(lines, colors = {}) {
+  const c = { paras: [] };
+  const para = (text, color = null) => {
+    const p = { text, color, font: null, size: null, bold: null, getType: () => 'PARAGRAPH', getText: () => p.text, setText: (t) => { p.text = t; },
+      removeFromParent: () => { c.paras.splice(c.paras.indexOf(p), 1); },
+      getAlignment: () => null, getLineSpacing: () => 1, setAlignment(x) { if (x == null) throw new Error('null'); }, setLineSpacing() {} };   // 진짜 문서처럼 정렬이 null일 수 있어요
+    const t = { getText: () => p.text, getFontFamily: () => 'Dotum', getFontSize: () => 12,
+      setForegroundColor: (x) => { p.color = x; return t; }, setBold: (x) => { p.bold = x; return t; }, setItalic: () => t, setUnderline: () => t, setStrikethrough: () => t,
+      setFontFamily: (x) => { p.font = x; return t; }, setFontSize: (x) => { p.size = x; return t; } };
+    p.editAsText = () => t;
+    return p;
+  };
+  c.paras = lines.map(l => para(l, colors[l] || null));
+  Object.assign(c, {
+    getNumChildren: () => c.paras.length, getChild: (i) => c.paras[i], getChildIndex: (p) => c.paras.indexOf(p),
+    insertParagraph: (i, text) => { const p = para(text); c.paras.splice(i, 0, p); return p; },
+    getText: () => c.paras.map(p => p.text).join('\n'), editAsText: () => c.paras[0].editAsText()
+  });
+  return c;
+}
+
+test('GAS 쓰기 (새 형식): 휴일 이름 줄·사람 줄과 그 서식은 남기고, 앱 줄만 바꿔요', () => {
+  const act = pcell(['*성탄절', '*사람이 쓴 행사', ''], { '*성탄절': 'red' });
+  const duty = pcell(['']);
+  const dateCell = pcell(['12/25', '(금)']);
+  const rowCells = [dateCell, act, duty];
+  const w = { R: [[pcell(['월/일']), pcell(['주요 교육 활동']), pcell(['근무상황'])], rowCells] };
+  const tbl = { getNumRows: () => w.R.length, getRow: (i) => ({ getNumCells: () => w.R[i].length, getCell: (c) => w.R[i][c] }) };
+  const docs = { W12: docOf([tab('12월 4주', [tbl])]) };
+  const { g } = load(docs);
+  g.DocumentApp.ElementType = { PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM' };
+  const cfg = { ...CFG, weeklyDocIds: { 12: 'W12' }, holidays: { '2027-12-25': ['성탄절'] } };
+  let r = post(g, { action: 'write', config: cfg, days: [{ date: '2027-12-25', holidays: ['성탄절'],
+    weekly: { on: true, act: ['*특수학급 놀이체육', ' -3~4교시, 특수교육대상학생, 봉강관'], duty: ['*교감, 김공선(14:00~16:40, 황금초)'] }, monthly: { on: false } }] });
+  assert.deepEqual(r.results['2027-12-25'], { weekly: 'done', monthly: 'skip' });
+  assert.deepEqual(act.paras.map(p => p.text), ['*성탄절', '*특수학급 놀이체육', ' -3~4교시, 특수교육대상학생, 봉강관', '*사람이 쓴 행사', '']);
+  assert.equal(act.paras[0].color, 'red');                                   // 공휴일 빨간 글씨는 그대로
+  assert.deepEqual([act.paras[1].color, act.paras[1].font, act.paras[1].size, act.paras[1].bold], ['#000000', 'Dotum', 12, false]);
+  assert.deepEqual(duty.paras.map(p => p.text), ['*교감, 김공선(14:00~16:40, 황금초)', '']);
+  // 고치면 앱 줄만 바뀌어요
+  post(g, { action: 'write', days: [{ date: '2027-12-25', holidays: ['성탄절'], weekly: { on: true, act: ['*특수학급 놀이체육', ' -5교시, 특수교육대상학생, 봉강관'], duty: [] }, monthly: { on: false } }] });
+  assert.deepEqual(act.paras.map(p => p.text), ['*성탄절', '*특수학급 놀이체육', ' -5교시, 특수교육대상학생, 봉강관', '*사람이 쓴 행사', '']);
+  assert.deepEqual(duty.paras.map(p => p.text), ['']);                       // 마지막 문단은 비워 둬요
+  // clean: 사람 줄은 지우고, 휴일 줄과 " -"가 없는 *줄(앱에 없는 공휴일일 수 있어요)은 남겨요
+  act.insertParagraph(4, '*체험학습'); act.insertParagraph(5, ' -6학년');
+  post(g, { action: 'write', clean: true, days: [{ date: '2027-12-25', holidays: ['성탄절'], weekly: { on: true, act: [], duty: [] }, monthly: { on: false } }] });
+  assert.deepEqual(act.paras.map(p => p.text), ['*성탄절', '*사람이 쓴 행사', '']);
+  // 10분 읽기: 휴일 줄은 바뀐 것이 아니에요. 사람이 고친 앱 줄만 알려요
+  const fetched = [];
+  const L = load(docs, fetched); L.g.DocumentApp.ElementType = g.DocumentApp.ElementType;
+  post(L.g, { action: 'write', config: cfg, days: [{ date: '2027-12-25', holidays: ['성탄절'], weekly: { on: true, act: ['*놀이체육', ' -3~4교시'], duty: [] }, monthly: { on: false } }] });
+  assert.equal(post(L.g, { action: 'scan' }).found, 1);                    // 사람이 쓴 줄이 있어서 한 번 알려요 (휴일 줄 때문은 아니에요)
+  assert.equal(post(L.g, { action: 'scan' }).found, 0);
+  act.paras.find(p => p.text === ' -3~4교시').text = ' -3~5교시';
+  assert.equal(post(L.g, { action: 'scan' }).found, 1);
+  const body = fetched.filter(f => f.url.includes('weekly_act_2027-12-25')).pop().body.fields;
+  assert.deepEqual(body.docLines.arrayValue.values.map(v => v.stringValue), ['*놀이체육', '-3~5교시', '*사람이 쓴 행사']);
+  assert.deepEqual(body.holidays.arrayValue.values.map(v => v.stringValue), ['성탄절']);
+});
+
 test('GAS 바뀐 것 찾기: 앱이 쓴 칸과 다르면 docChanges에, 처음 본 칸은 지문만, 같은 내용은 한 번만', () => {
   const docs = sampleDocs();
   const fetched = [];

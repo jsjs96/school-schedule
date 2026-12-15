@@ -10,8 +10,8 @@ const auditRef = () => F.doc(F.collection(db, S.COL.audit));
 const strip = (o) => { const { id, ...rest } = o || {}; return rest; };
 
 /* 문서 연동: 저장한 뒤 그 날짜 칸을 다시 써요. 기다리지 않아요 (실패해도 일정은 저장돼 있어요) */
-export function syncLater(dates) {
-  import(`./docsync.js?v=${V}`).then(m => m.syncDates(dates)).catch(e => console.error(e));
+export function syncLater(dates, opts = {}) {
+  import(`./docsync.js?v=${V}`).then(m => m.syncDates(dates, opts)).catch(e => console.error(e));
 }
 
 function stampAudit(batch, user, action, docId, label, before, after) {
@@ -105,7 +105,7 @@ export async function deleteEvent(id, user, { group = false } = {}) {
     stampAudit(batch, user, 'delete', e.id, e.title, strip(e), null);
   }
   await batch.commit();
-  syncLater(targets.map(e => e.date));
+  syncLater(targets.map(e => e.date), { groupIds: targets.map(e => e.groupId) });
   return targets.length;
 }
 

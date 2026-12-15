@@ -11,12 +11,18 @@ const mem = { monday: null };
 
 /* 문서 줄 → 일정 입력 미리 채우기 */
 function draftFrom(ch, line) {
-  const p = S.parseDocLine(line, store.settingsOrDefault());
-  const room = store.state.rooms.find(r => r.name === p.place);
-  const place = room ? { type: 'room', roomId: room.id } : p.place === '교실' ? { type: 'classroom' } : p.place ? { type: 'text', text: p.place } : { type: 'none' };
+  const placeOf = (name) => {
+    const room = store.state.rooms.find(r => r.name === name);
+    return room ? { type: 'room', roomId: room.id } : /^(\d학년 )?교실$/.test(name) ? { type: 'classroom' } : name ? { type: 'text', text: name } : { type: 'none' };
+  };
   const sync = { weekly: ch.docKind === 'weekly', monthly: ch.docKind === 'monthly' };
-  if (ch.field === 'duty') return { kind: 'duty', date: ch.date, time: p.time, memo: p.title, docSync: sync };
-  return { kind: 'event', date: ch.date, title: p.title, time: p.time, place, docSync: sync };
+  if (ch.field === 'duty') {
+    const d = S.parseDocDuty(line);
+    const st = store.state.staff.find(s => d.names.includes(s.name));
+    return { kind: 'duty', date: ch.date, time: d.time, place: placeOf(d.place), dutyType: '출장', dutyStaffId: st?.id || null, dutyStaffName: st?.name || '', memo: d.names.length > 1 ? d.names.join(', ') : '', docSync: sync };
+  }
+  const p = S.parseDocLine(line, store.settingsOrDefault());
+  return { kind: 'event', date: ch.date, title: p.title, time: p.time, place: placeOf(p.place), target: p.target, docSync: sync };
 }
 
 function stateOf(list) {
@@ -30,7 +36,13 @@ function stateOf(list) {
 export function mount(el) {
   const today = U.todayYmd();
   if (!mem.monday) mem.monday = S.mondayOf(today);
-  let events = null, changes = [], docs = null, unEv = null;
+  let events = null, changes = [], docs = null, unEv = null, spans = {};
+  /* 여러 날 일정의 기간 (문서에는 첫날 칸에만 써요) */
+  const loadSpans = () => {
+    const gids = [...new Set((events || []).map(e => e.groupId).filter(Boolean))];
+    if (!gids.length) return;
+    DS.groupSpans(gids).then(s => { spans = s; draw(); }).catch(e => console.error(e));
+  };
   el.innerHTML = `
   <header class="cal-head">
     <h1 class="page-title">주간 교육활동 계획</h1>
@@ -50,7 +62,7 @@ export function mount(el) {
     <section class="card wp-chg" aria-labelledby="wpC"><h2 id="wpC">문서에서 바뀐 것</h2><div data-chg aria-live="polite"></div></section>
   </div>`;
 
-  const watch = () => { unEv?.(); events = null; draw(); unEv = store.watchEvents(mem.monday, S.addDays(mem.monday, 4), (l) => { events = l || []; draw(); }); };
+  const watch = () => { unEv?.(); events = null; draw(); unEv = store.watchEvents(mem.monday, S.addDays(mem.monday, 4), (l) => { events = l || []; draw(); loadSpans(); }); };
   const unCh = DS.watchChanges((l) => { changes = l; drawChanges(); });
   import(`./admin-data.js?v=${V}`).then(AD => { el._unDocs = AD.watchDocs((d) => { docs = d; draw(); }); });
 
@@ -65,11 +77,11 @@ export function mount(el) {
     $('[data-rows]', el).innerHTML = [0, 1, 2, 3, 4].map(i => {
       const d = S.addDays(mem.monday, i);
       const list = events.filter(e => e.date === d);
-      const l = S.docDayLines(list, st, store.state.rooms);
-      const hol = list.filter(e => e.kind === 'holiday').map(e => `*${e.title}`);
-      const lines = (a) => a.map(x => `<div class="${x.startsWith('*') ? 'hol' : ''}">${esc(x)}</div>`).join('');
+      const l = S.docDayLines(list, st, store.state.rooms, spans);
+      const hol = l.holidays.map(h => `<div class="hol">*${esc(h)}</div>`).join('');
+      const lines = (a) => a.map(x => `<div class="${/^\s*-/.test(x) ? 'sub' : ''}">${esc(x)}</div>`).join('');
       return `<tr class="${d === today ? 'today' : ''}"><th scope="row">${esc(S.docDateLabel(d))}<div>${stateOf(list)}</div></th>
-        <td>${lines([...hol, ...l.weekly.act]) || '<span class="muted">-</span>'}</td><td>${lines(l.weekly.duty)}</td></tr>`;
+        <td>${(hol + lines(l.weekly.act)) || '<span class="muted">-</span>'}</td><td>${lines(l.weekly.duty)}</td></tr>`;
     }).join('');
   }
 
@@ -79,7 +91,7 @@ export function mount(el) {
     const box = $('[data-chg]', el);
     if (!changes.length) { box.innerHTML = '<p class="muted">새로 바뀐 것이 없어요. 앱스 스크립트가 10분마다 문서를 읽어요.</p>'; return; }
     box.innerHTML = (can ? '' : '<p class="hint">편집 권한자가 확인하고 반영해요.</p>') + changes.map(ch => {
-      const { added, removed } = S.docLineDiff(ch.appLines, ch.docLines);
+      const { added, removed } = S.docLineDiff(ch.appLines, ch.docLines, ch.holidays || []);
       const row = (x, kind) => `<li class="chg-${kind}"><span>${kind === 'add' ? '+' : '−'} ${esc(x)}</span>
         ${can && kind === 'add' && ch.field !== 'owner' ? `<button type="button" class="link-btn strong" data-take="${esc(x)}">일정으로 넣기</button>` : ''}
         ${can && kind === 'del' && ch.field !== 'owner' ? `<button type="button" class="link-btn strong" data-find="${esc(x)}">일정 열기</button>` : ''}</li>`;
@@ -109,7 +121,10 @@ export function mount(el) {
     if (find) {
       const list = await DS.eventsOn(ch.date);
       const st = store.settingsOrDefault();
-      const ev = list.find(x => { const l = S.docDayLines([x], st, store.state.rooms); return [...l.weekly.act, ...l.weekly.duty, ...l.monthly.event].includes(find.dataset.find); });
+      const n = (s) => String(s).replace(/\s+/g, '');
+      const spansNow = await DS.groupSpans(list.map(x => x.groupId));
+      const ev = list.find(x => { const l = S.docDayLines([x], st, store.state.rooms, spansNow); return [...S.docItems(l.weekly.act), ...l.weekly.duty, ...l.monthly.event].some(y => n(y) === n(find.dataset.find)); })
+        || list.find(x => x.kind === 'duty' && S.parseDocDuty(find.dataset.find).names.includes(x.dutyStaffName));
       if (ev) await FORM.openEventForm({ event: ev });
       else U.toast('그 줄에 맞는 일정을 찾지 못했어요. 이미 고쳤거나 지웠을 수 있어요.');
       return;

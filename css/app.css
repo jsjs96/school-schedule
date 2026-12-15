@@ -581,6 +581,8 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .wp-tbl th[scope="row"] { width: 92px; vertical-align: top; }
 .wp-tbl td { vertical-align: top; line-height: 1.6; white-space: normal; word-break: keep-all; overflow-wrap: anywhere; }
 .wp-tbl td .hol { color: #B3261E; font-weight: 700; }
+.wp-tbl td .sub { padding-left: 2px; }
+.preview .pre { font-weight: 600; }
 .wp-tbl tr.today { background: #F3FAF7; }
 .ds { display: inline-block; margin-top: 4px; font-size: 11px; font-weight: 700; color: #8A4B08; background: #FFF4E2; border-radius: 4px; padding: 1px 6px; }
 .ds-ok { color: #165A49; background: #E3F1EC; }

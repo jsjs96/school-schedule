@@ -222,6 +222,7 @@ export function normalizeEvent(input) {
     groupId: input.groupId || null,                 // 여러 날 일정은 날짜마다 문서를 따로 만들고 groupId로 묶어요
     time,
     grades,                                         // [] = 학년 없음(학부모·교직원 행사)
+    target: kind === 'event' ? (String(input.target || '').trim().slice(0, 40) || null) : null,   // 문서에 쓸 대상 (비우면 학년에서)
     classImpact: grades.length ? (input.classImpact === 'drop' ? 'drop' : 'keep') : null,
     place,
     scope: kind === 'event' ? (input.scope || 'school') : null,
@@ -327,7 +328,7 @@ export function diffFields(before = {}, after = {}) {
   return out;
 }
 
-export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
+export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', target: '대상', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
   name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
@@ -853,21 +854,127 @@ export function ttWeekLabel(week, settings) {
    앱이 그 날짜 칸에 쓸 줄을 만들고(앱스 스크립트가 받아서 써요), 문서에서 바뀐 줄을 일정 입력으로 옮겨요. */
 export const DOC_FIELD_LABEL = { 'weekly.act': '주간계획 · 주요 교육 활동', 'weekly.duty': '주간계획 · 근무상황', 'monthly.event': '월간계획 · 주요 행사', 'monthly.owner': '월간계획 · 담당' };
 
-/* 한 날짜의 일정들 → 문서 칸별 줄. 휴일은 쓰지 않아요(문서의 *공휴일 줄은 그대로). 시간순. */
-export function docDayLines(events, settings, rooms = []) {
+/* 대상 글자 (주간계획 둘째 줄): 직접 쓴 대상 → 없으면 학년에서. [1..6] 전교생, [3,4,5,6] 3~6학년, [1,3] 1·3학년 */
+export function targetLabel(ev) {
+  if (ev.target) return ev.target;
+  const g = ev.grades || [];
+  if (!g.length) return '';
+  if (g.length === 6) return '전교생';
+  if (g.length === 1) return `${g[0]}학년`;
+  return g.every((x, i) => i === 0 || x === g[i - 1] + 1) ? `${g[0]}~${g[g.length - 1]}학년` : `${g.join('·')}학년`;
+}
+
+/* 주간계획 장소: 특별실 이름 / 직접 입력 / 교실(한 학년이면 "3학년 교실") */
+function docPlace(ev, rooms) {
+  if (ev.place?.type === 'classroom') return (ev.grades || []).length === 1 ? `${ev.grades[0]}학년 교실` : '교실';
+  return placeLabel(ev.place, rooms);
+}
+
+/* 여러 날 기간: 같은 달 "21일~28일", 달이 바뀌면 "3/30~4/2" */
+export function docSpanLabel(start, end) {
+  if (!start || !end || start === end) return '';
+  const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+  return start.slice(0, 7) === end.slice(0, 7) ? `${+start.slice(8, 10)}일~${+end.slice(8, 10)}일` : `${md(start)}~${md(end)}`;
+}
+
+/* 주간계획 "주요 교육 활동"에 들어갈 일정 하나 (두 줄)
+   *특수학급 놀이체육
+    -3~4교시, 특수교육대상학생, 봉강관
+   시각 직접 입력은 시작 시각만("14:00"), 종일은 시간 없이, 여러 날은 첫날에만 기간을 붙여요. */
+export function docActLines(ev, settings, rooms = [], span = null) {
+  const t = ev.time || {};
+  const time = t.type === 'period' ? (t.p1 === t.p2 ? `${t.p1}교시` : `${t.p1}~${t.p2}교시`) : t.type === 'clock' ? t.start : '';
+  const parts = [span ? docSpanLabel(span.start, span.end) : '', time, targetLabel(ev), docPlace(ev, rooms)].filter(Boolean);
+  return [`*${ev.title}`, ...(parts.length ? [` -${parts.join(', ')}`] : [])];
+}
+
+/* 주간계획 "근무상황": 출장만, 같은 시각·장소는 한 줄로 → "*교감, 김공선(14:00~16:40, 황금초)" */
+export function docDutyLines(duties, settings, rooms = []) {
+  const pm = periodMap(settings);
+  const timeOf = (t) => t?.type === 'clock' ? `${t.start}~${t.end}`
+    : t?.type === 'period' && pm[t.p1] && pm[t.p2] ? `${pm[t.p1].start}~${pm[t.p2].end}` : '';
+  const groups = new Map();
+  for (const e of duties) {
+    if ((e.dutyType || '출장') !== '출장') continue;              // 연가·조퇴는 문서에 쓰지 않아요
+    const inner = [timeOf(e.time), placeLabel(e.place, rooms)].filter(Boolean).join(', ');
+    if (!groups.has(inner)) groups.set(inner, []);
+    const name = e.dutyStaffName || e.title;
+    if (!groups.get(inner).includes(name)) groups.get(inner).push(name);
+  }
+  return [...groups].map(([inner, names]) => `*${names.join(', ')}${inner ? `(${inner})` : ''}`);
+}
+
+/* 한 날짜의 일정들 → 문서 칸별 줄. 시간순.
+   - 주간계획: 위의 두 줄 형식. 여러 날 일정(groupId)은 spans[groupId] = { start, end }의 첫날에만 써요.
+   - 월간계획: 한 줄 형식(docLine) 그대로.
+   - holidays: 그날 휴일 이름. 앱스 스크립트가 문서의 "*삼일절" 같은 줄을 지우지 않는 데 써요. */
+export function docDayLines(events, settings, rooms = [], spans = {}) {
   const sorted = [...events].filter(e => e.kind !== 'holiday')
     .sort((a, b) => startMinute(a.time, settings) - startMinute(b.time, settings) || String(a.title).localeCompare(String(b.title), 'ko'));
   const line = (e) => docLine(e, settings, placeLabel(e.place, rooms));
+  const spanOf = (e) => (e.groupId && spans[e.groupId]) || null;
+  const firstDay = (e) => !spanOf(e) || spanOf(e).start === e.date;
   const mon = sorted.filter(e => e.kind === 'event' && e.docSync?.monthly);
   return {
-    weekly: { act: sorted.filter(e => e.kind === 'event' && e.docSync?.weekly).map(line), duty: sorted.filter(e => e.kind === 'duty' && e.docSync?.weekly).map(line) },
-    monthly: { event: mon.map(line), owner: [...new Set(mon.map(e => e.dept).filter(Boolean))] }
+    weekly: {
+      act: sorted.filter(e => e.kind === 'event' && e.docSync?.weekly && firstDay(e)).flatMap(e => docActLines(e, settings, rooms, spanOf(e))),
+      duty: docDutyLines(sorted.filter(e => e.kind === 'duty' && e.docSync?.weekly), settings, rooms)
+    },
+    monthly: { event: mon.map(line), owner: [...new Set(mon.map(e => e.dept).filter(Boolean))] },
+    holidays: events.filter(e => e.kind === 'holiday').map(e => e.title)
   };
 }
 
-/* 문서 줄 → 일정 입력에 미리 채울 값. "14:10~15:40(6~7교시) 학부모 총회(강당)" */
+/* 칸의 줄들 → 항목들. " -"로 시작하는 줄은 앞 줄에 붙여요: ['*놀이체육', ' -3~4교시'] → ['*놀이체육 -3~4교시'] */
+export function docItems(lines = []) {
+  const out = [];
+  for (const raw of lines) {
+    const l = String(raw).trim();
+    if (!l) continue;
+    if (/^-/.test(l) && out.length) out[out.length - 1] += ` ${l}`;
+    else out.push(l);
+  }
+  return out;
+}
+
+/* 괄호 밖의 쉼표로 나누기 */
+const splitTop = (s) => {
+  const out = []; let depth = 0, cur = '';
+  for (const ch of s) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth = Math.max(0, depth - 1);
+    if (ch === ',' && !depth) { out.push(cur.trim()); cur = ''; } else cur += ch;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out;
+};
+
+/* 문서 항목 → 일정 입력에 미리 채울 값
+   새 형식 "*특수학급 놀이체육 -3~4교시, 특수교육대상학생, 봉강관" (docItems로 합친 것)
+   옛 형식 "14:10~15:40(6~7교시) 학부모 총회(강당)" */
 export function parseDocLine(line, settings) {
-  let s = String(line || '').trim().replace(/^\*/, '');
+  const n = (settings.periods || []).length;
+  const item = String(line || '').trim().replace(/^\*/, '').trim();
+  const nm = item.match(/^(.*?)\s+-\s*(.+)$/);
+  if (nm) {
+    let time = { type: 'allDay' };
+    const tokens = splitTop(nm[2]).filter(tk => !/^\d{1,2}(일|\/\d{1,2})\s*~\s*\d{1,2}(일|\/\d{1,2})$/.test(tk));   // 기간은 빼요
+    const tk = tokens[0] || '';
+    const pm = tk.match(/^(\d{1,2})(?:\s*~\s*(\d{1,2}))?교시$/);
+    const cm = tk.match(/^(\d{1,2}:\d{2})(?:\s*~\s*(\d{1,2}:\d{2}))?$/);
+    if (pm && +pm[1] <= n && +(pm[2] || pm[1]) <= n) { time = { type: 'period', p1: +pm[1], p2: +(pm[2] || pm[1]) }; tokens.shift(); }
+    else if (cm) {
+      const hm = (x) => x.padStart(5, '0');
+      const start = hm(cm[1]);
+      const end = cm[2] ? hm(cm[2]) : (() => { const m = Math.min(toMin(start) + 60, 23 * 60 + 59); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; })();
+      time = { type: 'clock', start, end };
+      tokens.shift();
+    }
+    const place = tokens.length >= 2 ? tokens[tokens.length - 1] : '';
+    const target = (tokens.length >= 2 ? tokens.slice(0, -1) : tokens).join(', ');
+    return { title: nm[1].trim(), time, place, target };
+  }
+  let s = item;
   let time = { type: 'allDay' };
   const m = s.match(/^(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})\s*(?:\((\d{1,2})(?:~(\d{1,2}))?교시\))?\s*/);
   if (m) {
@@ -880,13 +987,35 @@ export function parseDocLine(line, settings) {
   let place = '';
   const pm = s.match(/\(([^()]+)\)\s*$/);
   if (pm) { place = pm[1].trim(); s = s.slice(0, pm.index).trim(); }
-  return { title: s.trim(), time, place };
+  return { title: s.trim(), time, place, target: '' };
 }
 
-/* 줄 비교 (공백·* 공휴일 줄 무시) → { added, removed } */
-export function docLineDiff(appLines = [], docLines = []) {
+/* 근무상황 줄 → { names, time, place }. "*교감, 김공선(14:00~16:40, 황금초)" */
+export function parseDocDuty(line) {
+  const s = String(line || '').trim().replace(/^\*/, '').trim();
+  const m = s.match(/^(.*?)\s*\(([^()]*)\)\s*$/);
+  const names = splitTop(m ? m[1] : s).filter(Boolean);
+  let time = { type: 'allDay' }, place = '';
+  if (m) {
+    for (const tk of splitTop(m[2])) {
+      const cm = tk.match(/^(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})$/);
+      if (cm && time.type === 'allDay') time = { type: 'clock', start: cm[1].padStart(5, '0'), end: cm[2].padStart(5, '0') };
+      else place = place ? `${place}, ${tk}` : tk;
+    }
+  }
+  return { names, time, place };
+}
+
+/* 휴일 줄인지: 그날 휴일 이름과 같은 줄("*삼일절", "삼일절") */
+export const isHolidayLine = (line, holidays = []) => {
+  const n = String(line).replace(/\s+/g, '').replace(/^\*/, '');
+  return holidays.some(h => String(h).replace(/\s+/g, '') === n);
+};
+
+/* 항목 비교 (공백·휴일 줄 무시, " -" 줄은 앞 줄에 붙여서) → { added, removed } */
+export function docLineDiff(appLines = [], docLines = [], holidays = []) {
   const n = (x) => String(x).replace(/\s+/g, '');
-  const a = appLines.filter(l => !/^\*/.test(l)), d = docLines.filter(l => !/^\*/.test(l));
+  const a = docItems(appLines.filter(l => !isHolidayLine(l, holidays))), d = docItems(docLines.filter(l => !isHolidayLine(l, holidays)));
   const an = a.map(n), dn = d.map(n);
   return { added: d.filter((l, i) => !an.includes(dn[i])), removed: a.filter((l, i) => !dn.includes(an[i])) };
 }

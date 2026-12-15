@@ -126,6 +126,12 @@ export function openEventForm(opts = {}) {
           <p class="hint">학부모·교직원 행사는 비워 두세요</p>
         </fieldset>
 
+        <div class="field" data-show="event">
+          <label for="${id}target">대상 <span class="muted">· 주간계획에 쓸 말</span></label>
+          <input class="input" id="${id}target" name="target" maxlength="40" placeholder="예: 전 교직원, 신입생, 학교 운영위원" value="${esc(ev?.target || '')}">
+          <p class="hint">비워 두면 대상 학년으로 써요 (예: 3~6학년, 전교생)</p>
+        </div>
+
         <fieldset class="fs" data-show="event" data-impact>
           <legend>그 시간 교과 수업은</legend>
           <div class="cards2" role="radiogroup">
@@ -191,6 +197,7 @@ export function openEventForm(opts = {}) {
         time: timeType === 'period' ? { type: 'period', p1: +val('p1'), p2: +val('p2') }
           : timeType === 'clock' ? { type: 'clock', start: val('start'), end: val('end2') } : { type: 'allDay' },
         grades,
+        target: val('target'),
         classImpact: form.querySelector('[name=impact]:checked')?.value || 'keep',
         place: ps.startsWith('room:') ? { type: 'room', roomId: ps.slice(5) } : ps === 'text' ? { type: 'text', text: val('placeText') } : { type: ps },
         scope: val('scope'),
@@ -235,9 +242,13 @@ export function openEventForm(opts = {}) {
       const dl = S.isValidYmd(inp.date) ? S.docDateLabel(inp.date) : '';
       $('[data-doc-weekly]', form).textContent = `주간계획 · ${dl} 칸 · ${kind === 'duty' ? '근무상황' : '주요 교육 활동'}`;
       $('[data-doc-monthly]', form).textContent = `월간계획 · ${inp.date ? +inp.date.slice(5, 7) + '월' : ''} · 주요 행사`;
-      const line = S.docLine(ne, settings, S.placeLabel(ne.place, store.state.rooms));
-      const anyDoc = inp.docSync.weekly || inp.docSync.monthly;
-      $('[data-preview]', form).innerHTML = anyDoc && dl && ne.title ? `미리보기 · ${esc(dl)} 칸에 <b>${esc(line)}</b>` : '';
+      const rooms = store.state.rooms;
+      const ds = dates(), span = ds.length > 1 ? { start: ds[0], end: ds[ds.length - 1] } : null;
+      const wLines = kind === 'duty' ? S.docDutyLines([ne], settings, rooms) : S.docActLines(ne, settings, rooms, span);
+      const prev = [];
+      if (inp.docSync.weekly) prev.push(kind === 'duty' && !wLines.length ? `주간계획에는 ${esc(ne.dutyType || '')}을(를) 쓰지 않아요 (출장만 써요)` : `주간계획 · ${esc(dl)} 칸에<br><b class="pre">${wLines.map(esc).join('<br>')}</b>`);
+      if (inp.docSync.monthly && kind === 'event') prev.push(`월간계획에 <b>${esc(S.docLine(ne, settings, S.placeLabel(ne.place, rooms)))}</b>`);
+      $('[data-preview]', form).innerHTML = dl && ne.title ? prev.join('<br>') : '';
       $('[data-preview]', form).hidden = !$('[data-preview]', form).innerHTML;
       // 특별실 확인 (잠깐 기다렸다가)
       clearTimeout(roomTimer);

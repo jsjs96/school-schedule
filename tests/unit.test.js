@@ -371,13 +371,45 @@ test('문서 연동: 날짜 칸 줄 만들기, 문서 줄 읽기, 줄 비교, �
     E({ id: 'h', kind: 'holiday', title: '삼일절' })
   ];
   assert.deepEqual(S.docDayLines(evs, set, rooms), {
-    weekly: { act: ['09:00~11:30(1~3교시) 6학년 진단평가', '14:10~15:40(6~7교시) 학부모 총회(강당)'], duty: ['박서윤 출장(교육청)'] },
-    monthly: { event: ['09:00~11:30(1~3교시) 6학년 진단평가', '14:10~15:40(6~7교시) 학부모 총회(강당)'], owner: ['연구부', '교무부'] }
+    weekly: { act: ['*6학년 진단평가', ' -1~3교시', '*학부모 총회', ' -6~7교시, 강당'], duty: ['*박서윤'] },
+    monthly: { event: ['09:00~11:30(1~3교시) 6학년 진단평가', '14:10~15:40(6~7교시) 학부모 총회(강당)'], owner: ['연구부', '교무부'] },
+    holidays: ['삼일절']
   });
-  assert.deepEqual(S.parseDocLine('14:10~15:40(6~7교시) 학부모 총회(강당)', set), { title: '학부모 총회', time: { type: 'period', p1: 6, p2: 7 }, place: '강당' });
-  assert.deepEqual(S.parseDocLine('9:30~10:00 교직원 회의', set), { title: '교직원 회의', time: { type: 'clock', start: '09:30', end: '10:00' }, place: '' });
-  assert.deepEqual(S.parseDocLine('현장체험학습(순천만)', set), { title: '현장체험학습', time: { type: 'allDay' }, place: '순천만' });
-  assert.deepEqual(S.docLineDiff(['학부모 총회', '진단평가'], ['*삼일절', '학부모  총회', '과학의 날']), { added: ['과학의 날'], removed: ['진단평가'] });
+  // 주간계획 두 줄 형식: 대상(직접 쓴 것 / 학년에서), 장소, 시각은 시작만, 여러 날은 첫날에만 기간
+  const W = (o, span) => S.docActLines(E(o), set, rooms, span);
+  assert.deepEqual(W({ title: '특수학급 놀이체육', time: { type: 'period', p1: 3, p2: 4 }, target: '특수교육대상학생', place: { type: 'text', text: '봉강관' } }), ['*특수학급 놀이체육', ' -3~4교시, 특수교육대상학생, 봉강관']);
+  assert.deepEqual(W({ title: '신입생 예비 소집', time: { type: 'clock', start: '14:00', end: '15:00' }, target: '신입생', grades: [1], place: { type: 'classroom' } }), ['*신입생 예비 소집', ' -14:00, 신입생, 1학년 교실']);
+  assert.deepEqual(W({ title: '학생 다모임', time: { type: 'period', p1: 5, p2: 5 }, grades: [3, 4, 5, 6], place: { type: 'text', text: '다목적실' } }), ['*학생 다모임', ' -5교시, 3~6학년, 다목적실']);
+  assert.deepEqual(W({ title: '교육과정 수립', target: '전 교직원' }, { start: '2026-12-21', end: '2026-12-28' }), ['*교육과정 수립', ' -21일~28일, 전 교직원']);
+  assert.deepEqual(W({ title: '겨울 캠프' }, { start: '2027-03-30', end: '2027-04-02' }), ['*겨울 캠프', ' -3/30~4/2']);
+  assert.deepEqual(W({ title: '체육대회', grades: [1, 2, 3, 4, 5, 6] }), ['*체육대회', ' -전교생']);
+  assert.deepEqual(W({ title: '안전 교육', grades: [1, 3] }), ['*안전 교육', ' -1·3학년']);
+  assert.deepEqual(W({ title: '대청소' }), ['*대청소']);
+  // 여러 날: 첫날만
+  const g1 = E({ title: '수련회', groupId: 'g', date: '2027-03-09', target: '5학년' }), g2 = { ...g1, date: '2027-03-10' };
+  const sp = { g: { start: '2027-03-09', end: '2027-03-10' } };
+  assert.deepEqual(S.docDayLines([g1], set, rooms, sp).weekly.act, ['*수련회', ' -9일~10일, 5학년']);
+  assert.deepEqual(S.docDayLines([g2], set, rooms, sp).weekly.act, []);
+  // 근무상황: 출장만, 같은 시각·장소는 묶어요
+  const D = (name, type, time, place) => E({ kind: 'duty', dutyStaffName: name, dutyStaffId: name, dutyType: type, time, place: place ? { type: 'text', text: place } : undefined });
+  assert.deepEqual(S.docDutyLines([
+    D('교감', '출장', { type: 'clock', start: '14:00', end: '16:40' }, '황금초'), D('김공선', '출장', { type: 'clock', start: '14:00', end: '16:40' }, '황금초'),
+    D('최지상', '출장', { type: 'period', p1: 6, p2: 7 }, '순천올림픽기념관'), D('박서윤', '연가', { type: 'allDay' }), D('이하늘', '조퇴', { type: 'clock', start: '14:00', end: '16:40' })
+  ], set, rooms), ['*교감, 김공선(14:00~16:40, 황금초)', '*최지상(14:10~15:40, 순천올림픽기념관)']);
+  // 문서 → 앱
+  assert.deepEqual(S.docItems(['*삼일절', '*놀이체육', ' -3~4교시, 특수교육대상학생, 봉강관', '', '*회의']), ['*삼일절', '*놀이체육 -3~4교시, 특수교육대상학생, 봉강관', '*회의']);
+  assert.deepEqual(S.parseDocLine('*특수학급 놀이체육 -3~4교시, 특수교육대상학생, 봉강관', set), { title: '특수학급 놀이체육', time: { type: 'period', p1: 3, p2: 4 }, place: '봉강관', target: '특수교육대상학생' });
+  assert.deepEqual(S.parseDocLine('*신입생 예비 소집 -14:00, 신입생, 1학년 교실', set), { title: '신입생 예비 소집', time: { type: 'clock', start: '14:00', end: '15:00' }, place: '1학년 교실', target: '신입생' });
+  assert.deepEqual(S.parseDocLine('*교육과정 수립 -21일~28일, 전 교직원', set), { title: '교육과정 수립', time: { type: 'allDay' }, place: '', target: '전 교직원' });
+  assert.deepEqual(S.parseDocDuty('*교감, 김공선(14:00~16:40, 황금초)'), { names: ['교감', '김공선'], time: { type: 'clock', start: '14:00', end: '16:40' }, place: '황금초' });
+  assert.deepEqual(S.parseDocLine('14:10~15:40(6~7교시) 학부모 총회(강당)', set), { title: '학부모 총회', time: { type: 'period', p1: 6, p2: 7 }, place: '강당', target: '' });
+  assert.deepEqual(S.parseDocLine('9:30~10:00 교직원 회의', set), { title: '교직원 회의', time: { type: 'clock', start: '09:30', end: '10:00' }, place: '', target: '' });
+  assert.deepEqual(S.parseDocLine('현장체험학습(순천만)', set), { title: '현장체험학습', time: { type: 'allDay' }, place: '순천만', target: '' });
+  assert.deepEqual(S.docLineDiff(['학부모 총회', '진단평가'], ['*삼일절', '학부모  총회', '과학의 날'], ['삼일절']), { added: ['과학의 날'], removed: ['진단평가'] });
+  assert.deepEqual(S.docLineDiff(['*놀이체육', ' -3~4교시'], ['*성탄절', '*놀이체육', ' -3~5교시'], ['성탄절']), { added: ['*놀이체육 -3~5교시'], removed: ['*놀이체육 -3~4교시'] });
+  // 대상: 비우면 null (예전 일정과 비교해도 바뀐 것으로 안 봐요)
+  assert.equal(S.normalizeEvent({ title: 'a', target: '  ' }).target, null);
+  assert.deepEqual(S.diffFields({ title: 'a' }, { title: 'a', target: null }), {});
   const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
   assert.equal(S.extractDocId(`https://docs.google.com/document/d/${id}/edit?tab=t.0`), id);
   assert.equal(S.extractDocId(` ${id} `), id);
