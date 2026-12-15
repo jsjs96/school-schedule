@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "test:unit": "node --test unit.test.js",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-bonggang \"node --test --test-concurrency=1 rules.test.js setup.test.js app.test.js calendar.test.js week.test.js admin.test.js rooms.test.js\"",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-bonggang \"node --test --test-concurrency=1 rules.test.js setup.test.js app.test.js calendar.test.js week.test.js admin.test.js rooms.test.js timetable.test.js\"",
     "test": "npm run test:unit && npm run test:rules"
   },
   "devDependencies": {

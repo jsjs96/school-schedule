@@ -327,7 +327,7 @@ export function diffFields(before = {}, after = {}) {
 }
 
 export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
-  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름' };
+  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
 export function auditSummary(action, label, changes = {}) {
@@ -592,4 +592,223 @@ export function currentPeriod(settings, hm) {
 /* 예약 칸 글자 "6학년 체육" 옆에 붙는 사람·학년 */
 export function bookingOwner(b) {
   return b.eventId ? (b.createdByName || '일정') : (b.createdByName || '');
+}
+
+/* ---------- 시간표 대조 (7단계) ----------
+   - 기초시간표(timetableBase): 과목마다 sem1·sem2 = { '요일-교시': '3과학' }, targets = { '3': 102 }
+   - 주별 입력(timetableWeeks): weeks['주 번호'] = { cells: { '요일-교시': '5과학' | 'x' }, closed: [요일], memo }
+   - 칸 글자: '3과학' = 3학년 과학, '1,2체육' = 1·2학년 함께(시수는 학년마다 1), 'x' = 이번 주만 빼기, 학년만 써도 돼요('3') */
+
+/* 칸 글자 읽기 → null(비움) | { skip: true } | { grades, label, text } | { error } */
+export function parseTtCell(v, subjectName = '') {
+  const s = String(v ?? '').replace(/\s+/g, '');
+  if (!s) return null;
+  if (/^[xX×]$/.test(s)) return { skip: true };
+  const m = s.match(/^([0-9]+(?:[,·.][0-9]+)*)(.*)$/);
+  if (!m) return { error: '학년 숫자를 맨 앞에 써 주세요 (예: 3과학)' };
+  const nums = m[1].split(/[,·.]/).map(Number);
+  if (nums.some(n => n < 1 || n > 6)) return { error: '학년은 1~6이에요. 여러 학년은 쉼표로 나눠요 (예: 1,2체육)' };
+  const grades = [...new Set(nums)].sort((a, b) => a - b);
+  const label = m[2] || subjectName;
+  return { grades, label, text: grades.join(',') + label };
+}
+
+/* 칸 하나 검사. 문제가 있으면 문장, 없으면 ''. weekly: 주별 입력이면 'x' 허용 */
+export function ttCellError(v, subject, subjects = [], weekly = true) {
+  const c = parseTtCell(v, subject?.name);
+  if (!c) return '';
+  if (c.error) return c.error;
+  if (c.skip) return weekly ? '' : "기초시간표에는 'x'를 쓰지 않아요. 비워 두세요.";
+  const other = subjects.find(s => s.id !== subject?.id && s.name === c.label);
+  if (other) return `${other.name}은(는) ${other.name} 시간표에 넣어 주세요.`;
+  return '';
+}
+
+/* 학년도의 마지막 날 (다음 해 2월 말) */
+export const schoolYearEnd = (settings) => addDays(`${settings.year + 1}-03-01`, -1);
+export const lastWeekNo = (settings) => weekNo(schoolYearEnd(settings), settings);
+export const ttSemester = (date, settings) => (date >= settings.sem2Monday ? 'sem2' : 'sem1');
+
+/* 점심 줄을 넣을 자리: 점심 시작 전에 끝나는 마지막 교시 (뒤에 교시가 있을 때만) */
+export function lunchAfter(settings) {
+  const ps = settings.periods || [];
+  if (!settings.lunch?.start) return null;
+  let at = null;
+  ps.forEach((p, i) => { if (toMin(p.end) <= toMin(settings.lunch.start) && i < ps.length - 1) at = p.no; });
+  return at;
+}
+
+/* 수업이 없는 날: 학년도 밖·휴일(달력)·방학 → 까닭 글자, 수업하는 날이면 '' */
+export function ttDayOff(date, settings, holidays = []) {
+  if (date < settings.firstMonday || date > schoolYearEnd(settings)) return '학년도 밖';
+  const h = holidays.filter(e => e.date === date);
+  if (h.length) return h.map(e => e.title).join(', ');
+  const v = (settings.vacations || []).find(x => date >= x.start && date <= x.end);
+  return v ? v.name : '';
+}
+
+/* 한 주의 수업 목록 (겹침 계산 전).
+   subjects: [{ id, name, teacherId, teacherName }], bases: { 과목id: 기초 문서 }, weeks: { 과목id: 주별 문서 }
+   events: 그 주(또는 그보다 넓은) 일정들. holiday → 쉬는 날, event의 classImpact 'drop' → 그 학년 수업 빠짐
+   override: { subjectId, entry } 저장 전 입력을 미리 볼 때 */
+export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, events = [], week, override = null }) {
+  const monday = weekMonday(week, settings);
+  const dates = range(0, 4).map(i => addDays(monday, i));
+  const holidays = events.filter(e => e.kind === 'holiday');
+  const drops = events.filter(e => e.kind === 'event' && e.classImpact === 'drop' && (e.grades || []).length);
+  const off = dates.map(d => ttDayOff(d, settings, holidays));
+  const nP = (settings.periods || []).length;
+  const lessons = [];
+  for (const sub of subjects) {
+    const base = bases[sub.id] || {};
+    const entry = (override && override.subjectId === sub.id ? override.entry : weeks[sub.id]?.weeks?.[String(week)]) || {};
+    const cells = entry.cells || {}, closed = entry.closed || [];
+    dates.forEach((date, d) => {
+      if (off[d]) return;
+      const sem = base[ttSemester(date, settings)] || {};
+      for (let p = 1; p <= nP; p++) {
+        const k = cellKey(d, p);
+        const changed = Object.prototype.hasOwnProperty.call(cells, k) && String(cells[k]).trim() !== '';
+        const c = parseTtCell(changed ? cells[k] : sem[k], sub.name);
+        if (!c || c.skip || c.error) continue;
+        const dropBy = drops.filter(e => e.date === date && eventPeriods(e.time, settings).includes(p) && e.grades.some(g => c.grades.includes(g)));
+        const dropGrades = c.grades.filter(g => dropBy.some(e => e.grades.includes(g)));
+        lessons.push({
+          type: 'lesson', subjectId: sub.id, subjectName: sub.name, teacherId: sub.teacherId || null, teacherName: sub.teacherName || '',
+          date, d, p, grades: c.grades, text: c.text, changed,
+          closed: closed.includes(d), dropBy, dropGrades,
+          liveGrades: closed.includes(d) ? [] : c.grades.filter(g => !dropGrades.includes(g))
+        });
+      }
+    });
+  }
+  return { monday, dates, off, lessons };
+}
+
+/* 주간 보기 전체: 칸마다 수업·행사, 겹침, 행사로 빠진 수업, 과목별 시수, 메모
+   bookings: 그 주 특별실 예약 (같은 특별실 겹침도 겹침 목록에 넣어요) */
+export function ttWeek(args) {
+  const { settings, subjects, weeks = {}, events = [], bookings = [], week, override = null } = args;
+  const { monday, dates, off, lessons } = ttWeekLessons(args);
+  const nP = (settings.periods || []).length;
+  const evs = events.filter(e => e.kind === 'event' && dates.includes(e.date))
+    .map(e => ({ type: 'event', id: e.id, title: e.title, grades: e.grades || [], impact: e.classImpact || 'keep', date: e.date, d: dates.indexOf(e.date), ps: eventPeriods(e.time, settings) }));
+  const duties = events.filter(e => e.kind === 'duty' && dates.includes(e.date) && e.dutyStaffId);
+  const cells = {};
+  const conflicts = [];
+  for (let d = 0; d < 5; d++) for (let p = 1; p <= nP; p++) {
+    const ls = lessons.filter(l => l.d === d && l.p === p);
+    const es = evs.filter(e => e.d === d && e.ps.includes(p));
+    const live = ls.filter(l => !l.closed && l.liveGrades.length);
+    const why = [];
+    // 같은 학년이 두 곳에 (수업·행사 모두)
+    const who = [...live.map(l => ({ it: l, gs: l.liveGrades })), ...es.map(e => ({ it: e, gs: e.grades }))];
+    for (let i = 0; i < who.length; i++) for (let j = i + 1; j < who.length; j++) {
+      const gs = who[i].gs.filter(g => who[j].gs.includes(g));
+      if (!gs.length) continue;
+      why.push(`${gs.join(',')}학년`);
+      conflicts.push({ kind: 'grade', date: dates[d], d, p, grades: gs, a: who[i].it, b: who[j].it });
+    }
+    // 같은 선생님이 두 곳에
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      const a = live[i], b = live[j];
+      if (!a.teacherId || a.teacherId !== b.teacherId) continue;
+      why.push(`같은 선생님`);
+      conflicts.push({ kind: 'teacher', date: dates[d], d, p, grades: [...new Set([...a.grades, ...b.grades])], a, b });
+    }
+    // 선생님 근무상황(출장 등)과 수업
+    for (const l of live) for (const du of duties) {
+      if (du.date !== dates[d] || du.dutyStaffId !== l.teacherId || !eventPeriods(du.time, settings).includes(p)) continue;
+      why.push(du.dutyType || '근무상황');
+      conflicts.push({ kind: 'duty', date: dates[d], d, p, grades: l.grades, a: l, b: { type: 'duty', title: `${du.dutyStaffName || l.teacherName} ${du.dutyType || ''}`.trim(), grades: [] } });
+    }
+    cells[cellKey(d, p)] = { lessons: ls, events: es, conflict: why.length > 0, why: [...new Set(why)] };
+  }
+  // 특별실 겹침
+  const seen = new Set();
+  for (const b of bookings) {
+    if (!dates.includes(b.date)) continue;
+    for (const x of bookingConflicts(b, bookings, b.id)) {
+      const key = [b.id, x.id].sort().join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const p = Math.max(b.p1, x.p1);
+      conflicts.push({ kind: 'room', date: b.date, d: dates.indexOf(b.date), p, grades: [...new Set([...(b.grades || []), ...(x.grades || [])])], room: b.roomName, a: { type: 'booking', title: b.title, grades: b.grades || [] }, b: { type: 'booking', title: x.title, grades: x.grades || [] } });
+    }
+  }
+  conflicts.sort((a, b) => a.date.localeCompare(b.date) || a.p - b.p);
+  const dropped = lessons.filter(l => l.dropGrades.length && !l.closed).sort((a, b) => a.d - b.d || a.p - b.p);
+  const hours = Object.fromEntries(subjects.map(s => [s.id, lessons.filter(l => l.subjectId === s.id).reduce((n, l) => n + l.liveGrades.length, 0)]));
+  const memos = subjects.map(s => {
+    const e = (override && override.subjectId === s.id ? override.entry : weeks[s.id]?.weeks?.[String(week)]) || {};
+    return { subject: s, memo: String(e.memo || '').trim() };
+  }).filter(m => m.memo);
+  return { monday, dates, off, cells, lessons, events: evs, conflicts, dropped, hours, memos };
+}
+
+/* 겹침 한 줄 글자: "5과학 박서윤 (바뀜) ↔ 5체육 강민호" */
+export function ttItemText(it) {
+  if (!it) return '';
+  if (it.type === 'lesson') return `${it.text}${it.teacherName ? ' ' + it.teacherName : ''}${it.changed ? ' (바뀜)' : ''}`;
+  if (it.type === 'event') return `행사 ${it.title} (${it.impact === 'drop' ? '수업 빠짐' : '행사만'})`;
+  return it.title;
+}
+export function ttConflictText(c) {
+  const head = c.kind === 'room' ? `${c.room} 특별실 겹침` : c.kind === 'teacher' ? '같은 선생님' : c.kind === 'duty' ? '선생님 근무상황' : `${c.grades.join(',')}학년`;
+  return { head, body: `${ttItemText(c.a)} ↔ ${ttItemText(c.b)}` };
+}
+
+/* 시수 현황: 과목 하나, 학년별 { target, done(오늘까지), total(학년말 예상), left, status }
+   events: 학년도의 휴일 + 수업 빠짐 일정이면 충분해요 */
+export function ttHours({ settings, subject, base, weekDoc, events = [], today }) {
+  const out = {};
+  const grades = new Set(Object.keys(base?.targets || {}).filter(g => base.targets[g] !== '' && base.targets[g] != null).map(Number));
+  for (const sem of ['sem1', 'sem2']) for (const v of Object.values(base?.[sem] || {})) { const c = parseTtCell(v, subject.name); if (c?.grades) c.grades.forEach(g => grades.add(g)); }
+  for (const w of Object.values(weekDoc?.weeks || {})) for (const v of Object.values(w.cells || {})) { const c = parseTtCell(v, subject.name); if (c?.grades) c.grades.forEach(g => grades.add(g)); }
+  for (const g of [...grades].sort((a, b) => a - b)) out[g] = { done: 0, total: 0 };
+  const last = lastWeekNo(settings);
+  for (let w = 1; w <= last; w++) {
+    const { lessons } = ttWeekLessons({ settings, subjects: [subject], bases: { [subject.id]: base }, weeks: { [subject.id]: weekDoc }, events, week: w });
+    for (const l of lessons) for (const g of l.liveGrades) {
+      if (!out[g]) out[g] = { done: 0, total: 0 };
+      out[g].total++;
+      if (l.date <= today) out[g].done++;
+    }
+  }
+  for (const [g, r] of Object.entries(out)) {
+    const t = base?.targets?.[g];
+    r.target = Number.isInteger(t) ? t : null;
+    r.left = r.target == null ? null : r.target - r.done;
+    r.status = r.target == null ? 'none' : r.total > r.target ? 'over' : r.total < r.target ? 'short' : 'ok';
+  }
+  return out;
+}
+export const TT_STATUS_LABEL = { over: '초과', short: '부족', ok: '정상', none: '목표 없음' };
+
+/* 기초시간표의 학년별 주당 시간 (입력 도우미) */
+export function ttWeeklyCount(semCells = {}, subjectName = '') {
+  const out = {};
+  for (const v of Object.values(semCells)) { const c = parseTtCell(v, subjectName); if (c?.grades) c.grades.forEach(g => { out[g] = (out[g] || 0) + 1; }); }
+  return out;
+}
+
+/* 주별 입력 정리: 빈 칸 빼고, 기초와 같은 글자도 빼요(바뀐 것만 남게). 아무것도 없으면 null */
+export function cleanTtWeekEntry(entry, baseSem = {}) {
+  const cells = {};
+  for (const [k, v] of Object.entries(entry.cells || {})) {
+    const s = String(v ?? '').trim();
+    if (!s) continue;
+    if (s.replace(/\s+/g, '') === String(baseSem[k] ?? '').replace(/\s+/g, '')) continue;
+    cells[k] = s;
+  }
+  const closed = [...new Set(entry.closed || [])].sort();
+  const memo = String(entry.memo || '').trim();
+  if (!Object.keys(cells).length && !closed.length && !memo) return null;
+  return { cells, closed, memo };
+}
+
+/* 과목 이름 붙인 주 글자: "2주차 · 3/8(월) ~ 3/12(금)" */
+export function ttWeekLabel(week, settings) {
+  const mon = weekMonday(week, settings);
+  return `${week}주차 · ${docDateLabel(mon)} ~ ${docDateLabel(addDays(mon, 4))}`;
 }

@@ -305,7 +305,7 @@ function mountHolidays(el) {
 /* ======================= 수정 이력 ======================= */
 function mountAudit(el) {
   let items = [], last = null, more = false, filter = 'all', loading = false;
-  const FILTERS = [['all', '전체'], ['events', '일정'], ['staff', '교직원'], ['rooms', '특별실'], ['settings', '설정']];
+  const FILTERS = [['all', '전체'], ['events', '일정'], ['staff', '교직원'], ['rooms', '특별실'], ['tt', '시간표'], ['settings', '설정']];
   el.innerHTML = `
   <section class="admin-narrow" aria-labelledby="audT">
     <div class="sec-head"><h2 id="audT">수정 이력</h2>
@@ -319,7 +319,7 @@ function mountAudit(el) {
     return k === 'pw' ? '비밀번호' : `${S.FIELD_LABEL[k] || k}: ${k === 'role' ? S.ROLE_LABEL[v.from] : f(v.from)} → ${k === 'role' ? S.ROLE_LABEL[v.to] : f(v.to)}`;
   }).join(' · ');
   function draw() {
-    const shown = filter === 'all' ? items : items.filter(a => a.col === filter);
+    const shown = filter === 'all' ? items : items.filter(a => filter === 'tt' ? a.col.startsWith('timetable') : a.col === filter);
     $('[data-list]', el).innerHTML = shown.map(a => `<li class="audit-item">
       <span class="badge badge-col">${esc(COL_LABEL[a.col] || a.col)}</span>
       <div><b>${esc(a.byName || '-')}</b> · ${esc(a.summary)}${a.date ? ` <span class="muted small">(${esc(a.date)})</span>` : ''}

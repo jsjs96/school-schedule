@@ -14,8 +14,8 @@ const wide = window.matchMedia('(min-width: 900px)');
 const ROUTES = [
   { id: 'calendar', label: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
   { id: 'week', label: '이번 주 일정', tab: '일정', load: async () => (await import(`./week.js?v=${V}`)).mount },
-  { id: 'timetable', label: '시간표 대조', side: true, step: 7, desc: '1~8교시 × 월~금, 과목 수업과 행사, 겹침, 시수' },
-  { id: 'mysubject', label: '내 과목 시간표', side: true, sub: true, step: 7, desc: '바뀐 것만 입력, 실제 수업(자동), 휴업, 시수 현황' },
+  { id: 'timetable', label: '시간표 대조', side: true, load: async () => (await import(`./timetable.js?v=${V}`)).mount },
+  { id: 'mysubject', label: '내 과목 시간표', side: true, sub: true, load: async () => (await import(`./mysubject.js?v=${V}`)).mount },
   { id: 'rooms', label: '특별실 활용', side: true, load: async () => (await import(`./rooms.js?v=${V}`)).mount },
   { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', step: 8, desc: '주간계획 문서에 들어갈 내용 보기' },
   { id: 'duty', label: '근무상황', side: true, tab: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },

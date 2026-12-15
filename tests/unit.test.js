@@ -260,3 +260,101 @@ test('특별실 활용: 하루 표·겹침·비어 있는 곳·이용률·예약
   assert.ok(!S.can({ id: 'u2', role: 'user' }, 'booking.edit', { createdBy: 'u1' }));
   assert.ok(S.can({ id: 'u2', role: 'editor' }, 'booking.edit', { createdBy: 'u1' }));
 });
+
+/* ---------- 7단계: 시간표 대조 ---------- */
+const SUBS = [
+  { id: 'sci', name: '과학', teacherId: 't1', teacherName: '박서윤' },
+  { id: 'pe', name: '체육', teacherId: 't2', teacherName: '강민호' },
+  { id: 'mus', name: '음악', teacherId: 't2', teacherName: '강민호' }
+];
+const BASES = {
+  sci: { sem1: { '0-1': '3과학', '2-3': '3과학', '1-5': '6과학', '3-6': '5과학' }, sem2: { '0-1': '4과학' }, targets: { 3: 60, 5: 100 } },
+  pe: { sem1: { '3-3': '5체육', '0-4': '1,2체육', '2-2': '3체육', '4-3': '4체육' }, sem2: {} },
+  mus: { sem1: { '0-4': '5음악' }, sem2: {} }
+};
+const WEEKS = { sci: { weeks: { 2: { cells: { '3-3': '5과학', '3-6': 'x' }, closed: [], memo: '5과학 6교시 → 3교시 (과학실 점검)' } } } };
+const EVS = [
+  { id: 'h1', kind: 'holiday', title: '삼일절', date: '2027-03-01' },
+  { id: 'e1', kind: 'event', title: '3학년 생존수영', date: '2027-03-10', time: { type: 'period', p1: 1, p2: 4 }, grades: [3], classImpact: 'drop' },
+  { id: 'e2', kind: 'event', title: '4학년 안전교육', date: '2027-03-12', time: { type: 'period', p1: 3, p2: 3 }, grades: [4], classImpact: 'keep' },
+  { id: 'e3', kind: 'event', title: '학부모 총회', date: '2027-03-09', time: { type: 'period', p1: 6, p2: 7 }, grades: [], classImpact: 'keep' },
+  { id: 'd1', kind: 'duty', dutyType: '출장', dutyStaffId: 't1', dutyStaffName: '박서윤', date: '2027-03-09', time: { type: 'period', p1: 5, p2: 8 } }
+];
+
+test('시간표: 칸 글자 읽기와 검사', () => {
+  assert.equal(S.parseTtCell('', '과학'), null);
+  assert.deepEqual(S.parseTtCell(' x ', '과학'), { skip: true });
+  assert.deepEqual(S.parseTtCell('3과학', '과학'), { grades: [3], label: '과학', text: '3과학' });
+  assert.deepEqual(S.parseTtCell('2,1 체육', '체육'), { grades: [1, 2], label: '체육', text: '1,2체육' });
+  assert.deepEqual(S.parseTtCell('5', '과학'), { grades: [5], label: '과학', text: '5과학' });
+  assert.ok(S.parseTtCell('과학', '과학').error);
+  assert.ok(S.parseTtCell('7과학', '과학').error);
+  assert.equal(S.ttCellError('3체육', SUBS[0], SUBS), '체육은(는) 체육 시간표에 넣어 주세요.');
+  assert.equal(S.ttCellError('x', SUBS[0], SUBS, false), "기초시간표에는 'x'를 쓰지 않아요. 비워 두세요.");
+  assert.equal(S.ttCellError('x', SUBS[0], SUBS, true), '');
+  assert.equal(S.ttCellError('3과학 실험', SUBS[0], SUBS), '');
+  assert.equal(S.lunchAfter(set), 4);
+  assert.equal(S.schoolYearEnd(set), '2028-02-29');
+  assert.equal(S.ttWeekLabel(2, set), '2주차 · 3/8(월) ~ 3/12(금)');
+  assert.deepEqual(S.cleanTtWeekEntry({ cells: { '0-1': '3과학', '0-2': ' ', '3-3': '5과학' }, closed: [2, 2], memo: ' ' }, BASES.sci.sem1), { cells: { '3-3': '5과학' }, closed: [2], memo: '' });
+  assert.equal(S.cleanTtWeekEntry({ cells: { '0-1': '3과학' } }, BASES.sci.sem1), null);
+});
+
+test('시간표: 한 주 계산 (바뀐 칸, x, 행사로 빠짐, 겹침, 시수)', () => {
+  const w = S.ttWeek({ settings: set, subjects: SUBS, bases: BASES, weeks: WEEKS, events: EVS, bookings: [], week: 2 });
+  assert.equal(w.monday, '2027-03-08');
+  assert.deepEqual(w.off, ['', '', '', '', '']);
+  assert.deepEqual(w.hours, { sci: 3, pe: 4, mus: 1 });            // 3과학 빠짐·6교시 x / 3체육 빠짐 / 1,2체육은 2시간
+  assert.equal(w.cells['3-3'].lessons.find(l => l.subjectId === 'sci').changed, true);
+  assert.equal(w.cells['3-6'].lessons.length, 0);
+  assert.deepEqual(w.dropped.map(l => [l.text, l.d, l.p]), [['3체육', 2, 2], ['3과학', 2, 3]]);
+  assert.deepEqual(w.conflicts.map(c => [c.kind, c.d, c.p, c.grades]), [
+    ['teacher', 0, 4, [1, 2, 5]],          // 강민호: 1,2체육 ↔ 5음악
+    ['duty', 1, 5, [6]],                    // 박서윤 출장 중 6과학
+    ['grade', 3, 3, [5]],                   // 5과학(바뀜) ↔ 5체육
+    ['grade', 4, 3, [4]]                    // 4체육 ↔ 행사만 4학년 안전교육
+  ]);
+  assert.deepEqual(S.ttConflictText(w.conflicts[2]), { head: '5학년', body: '5과학 박서윤 (바뀜) ↔ 5체육 강민호' });
+  assert.equal(S.ttConflictText(w.conflicts[3]).body, '4체육 강민호 ↔ 행사 4학년 안전교육 (행사만)');
+  assert.ok(w.cells['3-3'].conflict && !w.cells['3-4'].conflict);
+  assert.ok(!w.cells['1-6'].conflict);                              // 학년 없는 행사는 겹침이 아니에요
+  assert.deepEqual(w.memos.map(m => m.subject.id), ['sci']);
+  // 휴업 체크 → 그 과목 그날 수업은 시수에서 빠져요 (저장 전 미리 보기)
+  const w2 = S.ttWeek({ settings: set, subjects: SUBS, bases: BASES, weeks: WEEKS, events: EVS, week: 2, override: { subjectId: 'sci', entry: { cells: {}, closed: [0] } } });
+  assert.equal(w2.hours.sci, 2);                                    // 월 휴업으로 0-1 빠지고, 바꾼 칸이 없어 3-6 기초 그대로
+  assert.ok(w2.cells['0-1'].lessons[0].closed);
+  // 1주: 3/1 삼일절은 쉬는 날
+  const w1 = S.ttWeek({ settings: set, subjects: SUBS, bases: BASES, weeks: WEEKS, events: EVS, week: 1 });
+  assert.equal(w1.off[0], '삼일절');
+  assert.equal(w1.cells['0-1'].lessons.length, 0);
+  // 특별실 겹침도 목록에
+  const w3 = S.ttWeek({ settings: set, subjects: [], events: [], week: 2, bookings: [
+    { id: 'a', roomId: 'sci', roomName: '과학실', date: '2027-03-11', p1: 5, p2: 5, title: '4학년 실험', grades: [4] },
+    { id: 'b', roomId: 'sci', roomName: '과학실', date: '2027-03-11', p1: 5, p2: 6, title: '5학년 발명', grades: [5] }] });
+  assert.deepEqual(w3.conflicts.map(c => [c.kind, c.p, S.ttConflictText(c).head]), [['room', 5, '과학실 특별실 겹침']]);
+});
+
+test('시간표: 시수 현황 (오늘까지·학년말 예상·상태)', () => {
+  const r = S.ttHours({ settings: set, subject: SUBS[0], base: BASES.sci, weekDoc: WEEKS.sci, events: EVS, today: '2027-03-12' });
+  assert.deepEqual(Object.keys(r), ['3', '4', '5', '6']);
+  assert.equal(r[3].done, 2);              // 3/3, 3/8 (3/1 삼일절, 3/10 생존수영)
+  assert.equal(r[5].done, 2);              // 3/4, 3/11(바뀐 3교시)
+  // 학년말 예상을 따로 세어 맞춰 봐요: 1학기 월·수, 방학·휴일·빠진 날 제외
+  let n = 0;
+  for (let d = '2027-03-01'; d < set.sem2Monday; d = S.addDays(d, 1)) {
+    const wd = S.weekday(d);
+    if ((wd === 1 || wd === 3) && !S.inVacation(d, set) && d !== '2027-03-01' && d !== '2027-03-10') n++;
+  }
+  assert.equal(r[3].total, n);
+  assert.equal(r[3].target, 60);
+  assert.equal(r[3].left, 58);
+  assert.equal(r[3].status, n > 60 ? 'over' : n < 60 ? 'short' : 'ok');
+  assert.equal(r[5].status, 'short');
+  assert.equal(r[4].target, null);
+  assert.equal(r[4].status, 'none');
+  assert.ok(r[4].total > 10);             // 2학기 월요일 1교시 4과학
+  assert.deepEqual(S.ttWeeklyCount(BASES.pe.sem1, '체육'), { 1: 1, 2: 1, 3: 1, 4: 1, 5: 1 });
+  assert.ok(S.can({ id: 't1', role: 'user' }, 'timetable.edit', SUBS[0]));
+  assert.ok(!S.can({ id: 't2', role: 'user' }, 'timetable.edit', SUBS[0]));
+  assert.ok(S.can({ id: 'x', role: 'admin' }, 'timetable.edit', SUBS[0]));
+});
