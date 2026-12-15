@@ -77,7 +77,7 @@ export function mount(el) {
     const user = A.getUser();
     const can = S.can(user, 'holiday.edit');
     const box = $('[data-chg]', el);
-    if (!changes.length) { box.innerHTML = '<p class="muted">새로 바뀐 것이 없어요. 앱스 스크립트가 30분마다 문서를 읽어요.</p>'; return; }
+    if (!changes.length) { box.innerHTML = '<p class="muted">새로 바뀐 것이 없어요. 앱스 스크립트가 10분마다 문서를 읽어요.</p>'; return; }
     box.innerHTML = (can ? '' : '<p class="hint">편집 권한자가 확인하고 반영해요.</p>') + changes.map(ch => {
       const { added, removed } = S.docLineDiff(ch.appLines, ch.docLines);
       const row = (x, kind) => `<li class="chg-${kind}"><span>${kind === 'add' ? '+' : '−'} ${esc(x)}</span>

@@ -280,13 +280,13 @@ function mountDocs(el) {
       <div class="btn-row"><select class="input" data-month aria-label="다시 보낼 달" style="width:auto">
         ${S.DOC_MONTHS.map(m => `<option value="${m >= 3 ? y : y + 1}-${String(m).padStart(2, '0')}">${m}월</option>`).join('')}</select>
         <button type="button" class="btn" data-resync>이 달 다시 보내기</button></div>
-      <p class="hint" style="margin-top:14px">문서에서 사람이 고친 줄은 앱스 스크립트가 30분마다 찾아요. 바로 찾으려면 누르세요. 찾은 것은 <a href="#weekly">주간 교육활동 계획</a>에 나와요.</p>
+      <p class="hint" style="margin-top:14px">문서에서 사람이 고친 줄은 앱스 스크립트가 10분마다 찾아요. 바로 찾으려면 누르세요. 찾은 것은 <a href="#weekly">주간 교육활동 계획</a>에 나와요.</p>
       <button type="button" class="btn" data-scan>지금 문서 읽기</button></section>
     <section class="card"><h2>앱스 스크립트 설치 (처음 한 번)</h2>
       <ol class="steps small">
         <li>문서를 고칠 수 있는 구글 계정으로 <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → 새 프로젝트</li>
         <li><a href="${GAS_CODE_URL}" target="_blank" rel="noopener">gas/Code.gs</a> 내용을 모두 복사해 붙여 넣고 저장</li>
-        <li>위에서 함수 <b>setup</b>을 골라 실행 → 권한 허용 (30분마다 문서 읽기가 켜져요)</li>
+        <li>위에서 함수 <b>setup</b>을 골라 실행 → 권한 허용 (10분마다 문서 읽기가 켜져요)</li>
         <li>배포 → 새 배포 → 유형 <b>웹 앱</b>, 실행: <b>나</b>, 액세스: <b>모든 사용자</b> → 배포</li>
         <li>나온 웹 앱 주소(…/exec)를 위 칸에 넣고 저장 → 연결 확인</li>
       </ol>
@@ -343,7 +343,7 @@ function mountDocs(el) {
   $('[data-ping]', el).addEventListener('click', (e) => busy(e.currentTarget, '확인 중…', async () => {
     const url = form.gasUrl.value.trim();
     const r = await (await DS()).ping(url);
-    U.toast(`연결됐어요.${r.triggers ? '' : ' 30분마다 읽기가 꺼져 있어요. 앱스 스크립트에서 setup을 실행해 주세요.'}`, 6000);
+    U.toast(`연결됐어요.${r.triggers ? '' : ' 10분마다 읽기가 꺼져 있어요. 앱스 스크립트에서 setup을 실행해 주세요.'}`, 6000);
   }));
   $('[data-check]', el).addEventListener('click', (e) => busy(e.currentTarget, '검사 중… (몇 분 걸려요)', async () => {
     const is = await (await DS()).checkDocs();

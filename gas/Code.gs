@@ -6,7 +6,7 @@
  *     그 날짜의 칸(주간계획 "주요 교육 활동"·"근무상황", 월간계획 "주요 행사"·"담당")을 다시 써요.
  *     - `*`로 시작하는 줄(공휴일)은 지우지 않아요.
  *     - 사람이 문서에 직접 넣은 줄도 남겨 둬요(앱이 "문서에서 바뀐 것"으로 알려 줘요).
- *  2) 문서 → 앱 (확인 후 반영): 30분마다 문서 표를 읽어서, 앱이 마지막으로 쓴 내용과 다른 칸을
+ *  2) 문서 → 앱 (확인 후 반영): 10분마다 문서 표를 읽어서, 앱이 마지막으로 쓴 내용과 다른 칸을
  *     Firestore의 docChanges에 올려요. 앱에서 사람이 보고 "반영" 또는 "무시"를 눌러요.
  *  3) 문서 검사: 주간·월간계획 표에서 빠진 날짜, 요일이 틀린 칸을 찾아요.
  *
@@ -20,7 +20,7 @@
  * 문서 ID·Firebase 정보는 앱이 부를 때마다 보내 줘요(이 파일에는 학교 정보를 적지 않아요).
  */
 
-var GAS_VERSION = '8';
+var GAS_VERSION = '10';
 
 /* ======================= 순수 도우미 (시험 가능) ======================= */
 
@@ -245,11 +245,11 @@ function doPost(e) {
 
 function json(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
 
-/* 한 번만 실행: 권한 허용 + 30분마다 문서 읽기 트리거 */
+/* 한 번만 실행: 권한 허용 + 10분마다 문서 읽기 트리거 */
 function setup() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'scanChanges') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('scanChanges').timeBased().everyMinutes(30).create();
-  Logger.log('준비 끝: 30분마다 문서를 읽어요.');
+  ScriptApp.newTrigger('scanChanges').timeBased().everyMinutes(10).create();
+  Logger.log('준비 끝: 10분마다 문서를 읽어요.');
 }
 
 /* 문서 열기 (한 번 부를 때 같은 문서는 한 번만) */
@@ -317,7 +317,7 @@ function writeDays(days, clean) {
   return results;
 }
 
-/* 30분마다: 문서를 읽어 앱이 쓴 내용(또는 처음 본 내용)과 다른 칸을 docChanges에 올려요 */
+/* 10분마다: 문서를 읽어 앱이 쓴 내용(또는 처음 본 내용)과 다른 칸을 docChanges에 올려요 */
 function scanChanges() {
   var cfg = config();
   if (!cfg.projectId || !cfg.apiKey) return 0;
