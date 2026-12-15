@@ -9,7 +9,7 @@ export const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const SDK = fileURLToPath(new URL('./node_modules/firebase/', import.meta.url));
 export const EMU = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
 export const PROJECT = 'demo-bonggang';
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 
 export async function startServer() {
   const server = createServer((req, res) => {

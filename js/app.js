@@ -13,7 +13,7 @@ const wide = window.matchMedia('(min-width: 900px)');
 // side: PC 왼쪽 메뉴 / tab: 휴대폰 아래 탭 / admin: 관리자만 / step: 몇 단계에서 만드는지 / load: 화면 모듈
 const ROUTES = [
   { id: 'calendar', label: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
-  { id: 'week', label: '이번 주 일정', tab: '일정', step: 4, desc: '휴대폰 주간 목록 (날짜 띠, 날짜별 일정, 변경 알림)' },
+  { id: 'week', label: '이번 주 일정', tab: '일정', load: async () => (await import(`./week.js?v=${V}`)).mount },
   { id: 'timetable', label: '시간표 대조', side: true, step: 7, desc: '1~8교시 × 월~금, 과목 수업과 행사, 겹침, 시수' },
   { id: 'mysubject', label: '내 과목 시간표', side: true, sub: true, step: 7, desc: '바뀐 것만 입력, 실제 수업(자동), 휴업, 시수 현황' },
   { id: 'rooms', label: '특별실 활용', side: true, step: 6, desc: '특별실 × 교시 예약표, 겹침, 비어 있는 곳, 이용률' },
@@ -168,6 +168,7 @@ function renderShell() {
           <span class="avatar" aria-hidden="true">${esc(u.name.slice(0, 1))}</span>
           <div class="me-name"><b>${esc(u.name)} 선생님</b><span data-role-text>${esc(roleText(u))}</span></div>
         </div>
+        <button type="button" class="side-install" data-act="install" hidden>${U.svg(DL_ICON, 18)}앱으로 설치하기</button>
         <div class="me-actions">
           <button type="button" data-act="pw">비밀번호</button>
           <button type="button" data-act="logout">로그아웃</button>
@@ -185,6 +186,7 @@ function renderShell() {
   </div>`;
   root.querySelectorAll('[data-act="pw"]').forEach(b => b.addEventListener('click', () => openPwModal(false)));
   root.querySelectorAll('[data-act="logout"]').forEach(b => b.addEventListener('click', doLogout));
+  bindInstall(root);
   drawRecent(); drawNotice();
   route(true);
 }
@@ -202,8 +204,37 @@ function drawRecent() {
 function drawNotice() {
   const slot = $('[data-notice]');
   if (!slot) return;
-  slot.innerHTML = store.state.settingsMissing && S.can(A.getUser(), 'admin')
-    ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : '';
+  slot.innerHTML = [
+    navigator.onLine ? '' : '<div class="msg msg-offline" role="status">인터넷 연결이 끊겼어요. 보던 일정은 그대로 볼 수 있고, 저장한 내용은 연결되면 올라가요.</div>',
+    store.state.settingsMissing && S.can(A.getUser(), 'admin')
+      ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : ''
+  ].join('');
+}
+
+/* ---------- 앱 설치 (PWA) ---------- */
+const DL_ICON = '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>';
+let installEvt = null;
+const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const canInstall = () => !standalone() && (!!installEvt || isIos());
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; showInstall(); });
+window.addEventListener('appinstalled', () => { installEvt = null; showInstall(); U.toast('앱으로 설치했어요. 홈 화면에서 열 수 있어요.'); });
+function showInstall() { $$('[data-act="install"]').forEach(b => { b.hidden = !canInstall(); }); }
+function bindInstall(el) {
+  $$('[data-act="install"]', el).forEach(b => b.addEventListener('click', doInstall));
+  showInstall();
+}
+async function doInstall() {
+  if (installEvt) {
+    const e = installEvt; installEvt = null;
+    e.prompt();
+    try { await e.userChoice; } catch (x) { /* 닫음 */ }
+    showInstall();
+    return;
+  }
+  if (isIos()) {
+    await U.ask('홈 화면에 추가하기', 'Safari 아래쪽의 <b>공유</b> 버튼(네모에 위 화살표)을 누르고 <b>홈 화면에 추가</b>를 고르세요.<br>홈 화면의 아이콘으로 열면 앱처럼 전체 화면으로 열려요.', [{ label: '알겠어요', value: true, kind: 'primary' }]);
+  }
 }
 
 /* ---------- 화면 이동 ---------- */
@@ -230,6 +261,7 @@ async function route(force = false) {
   document.title = `${r.label} · 봉강초 교무일정`;
   const c = $('#content');
   c.className = `content page-${id}`;
+  root.dataset.route = id;
   if (r.admin && !S.can(u, 'admin')) {
     c.innerHTML = `<h1 class="page-title">${esc(r.label)}</h1><div class="card" role="alert"><h2>관리자만 볼 수 있어요</h2><p class="muted">권한이 필요하면 관리자 선생님께 말씀해 주세요.</p></div>`;
     return;
@@ -238,6 +270,7 @@ async function route(force = false) {
     c.innerHTML = moreHtml(u);
     c.querySelector('[data-act="pw"]').addEventListener('click', () => openPwModal(false));
     c.querySelector('[data-act="logout"]').addEventListener('click', doLogout);
+    bindInstall(c);
     return;
   }
   if (!r.load) { c.innerHTML = placeholderHtml(r); return; }
@@ -270,6 +303,7 @@ function moreHtml(u) {
     ${items.map(r => `<a href="#${r.id}">${esc(r.label)}<span aria-hidden="true" class="muted">›</span></a>`).join('')}
   </div>
   <div class="more-list">
+    <button type="button" data-act="install" hidden>앱으로 설치하기 (홈 화면에 추가)</button>
     <button type="button" data-act="pw">비밀번호 바꾸기</button>
     <button type="button" data-act="logout">로그아웃</button>
   </div>`;
@@ -307,6 +341,8 @@ if (!FB.configured) {
     <div class="msg msg-err">firebase-config.js에 설정값이 아직 없어요.</div></div></main>`;
 } else {
   window.addEventListener('hashchange', () => route());
+  window.addEventListener('online', drawNotice);
+  window.addEventListener('offline', drawNotice);
   wide.addEventListener('change', () => { if (!location.hash) route(); });
   store.watchSettings();
   store.on((what) => {
@@ -314,4 +350,11 @@ if (!FB.configured) {
     if (what === 'recent') drawRecent();
   });
   A.getUser() ? startSession() : renderLogin();
+}
+
+/* ---------- 서비스 워커 (PWA: 설치·빠른 열기·오프라인) ----------
+   sw.js?v=버전 으로 등록해요. 버전을 올리면 새 서비스 워커가 새 캐시를 만들고 옛 캐시를 지워요.
+   개발·시험(?emu=)에서는 쓰지 않아요. */
+if ('serviceWorker' in navigator && !new URLSearchParams(location.search).has('emu')) {
+  navigator.serviceWorker.register(`./sw.js?v=${V}`).catch(e => console.warn('서비스 워커 등록 실패', e));
 }

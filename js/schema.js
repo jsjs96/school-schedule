@@ -358,3 +358,32 @@ export function auditEntry({ user, action, col, docId, label, before = null, aft
 
 /* ---------- 작은 도우미 ---------- */
 export function range(a, b) { const out = []; for (let i = a; i <= b; i++) out.push(i); return out; }
+
+/* ---------- 이번 주 일정 화면 글자 ---------- */
+/* "3월 2주": 월요일이 속한 달의 몇 번째 월요일인지 (주간계획 탭 이름과 같아요. 3/29~4/2 = 3월 5주) */
+export function monthWeekLabel(monday) {
+  return `${+monday.slice(5, 7)}월 ${Math.ceil(+monday.slice(8, 10) / 7)}주`;
+}
+/* "3월 8일 – 12일" / 달이 바뀌면 "3월 29일 – 4월 2일" */
+export function rangeLabel(monday) {
+  const fri = addDays(monday, 4);
+  const a = `${+monday.slice(5, 7)}월 ${+monday.slice(8, 10)}일`;
+  return monday.slice(5, 7) === fri.slice(5, 7) ? `${a} – ${+fri.slice(8, 10)}일` : `${a} – ${+fri.slice(5, 7)}월 ${+fri.slice(8, 10)}일`;
+}
+/* "학부모 총회 날짜 변경 3/10 → 3/9" → "학부모 총회가 3/10 → 3/9로 바뀌었어요" */
+export function noticeText(a) {
+  const m = /^(.*) 날짜 변경 (\S+) → (\S+)$/.exec(a.summary || '');
+  if (m) return `${m[1]}${josa(m[1], '이', '가')} ${m[2]} → ${m[3]}${josaRo(m[3])} 바뀌었어요`;
+  return a.summary || '';
+}
+function hasBatchim(word) {
+  const c = String(word).trim().slice(-1).charCodeAt(0);
+  if (c >= 0xAC00 && c <= 0xD7A3) return (c - 0xAC00) % 28 !== 0;
+  return /[013678]$/.test(String(word).trim());              // 숫자: 일, 삼, 육, 칠, 팔, 영(십)
+}
+const josa = (w, a, b) => hasBatchim(w) ? a : b;
+function josaRo(w) {                                        // 날짜(3/9)는 숫자로 끝나요. ㄹ 받침(1·7·8)은 '로'
+  const last = String(w).trim().slice(-1);
+  if (/[178]/.test(last)) return '로';
+  return hasBatchim(w) ? '으로' : '로';
+}

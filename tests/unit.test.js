@@ -166,3 +166,18 @@ test('3단계: 범위·장소·학년 표시, 여러 날, 휴일 권한, 근무�
   // 수정 이력 요약: lastChange는 비교에서 빼요
   assert.deepEqual(S.diffFields({ title: 'a', lastChange: 1 }, { title: 'a', lastChange: 2 }), {});
 });
+
+test('이번 주 일정: 몇 주·날짜 범위·알림 문구', () => {
+  assert.equal(S.monthWeekLabel('2027-03-08'), '3월 2주');
+  assert.equal(S.monthWeekLabel('2027-03-29'), '3월 5주');                 // 주간계획 탭: 3/29~4/2 = 3월 5주
+  assert.equal(S.rangeLabel('2027-03-08'), '3월 8일 – 12일');
+  assert.equal(S.rangeLabel('2027-03-29'), '3월 29일 – 4월 2일');
+  assert.deepEqual(S.semesterWeek('2027-03-08', set), { semester: 1, week: 2 });
+  const n = (from, to) => S.noticeText({ summary: S.auditSummary('update', '학부모 총회', { date: { from, to } }) });
+  assert.equal(n('2027-03-10', '2027-03-09'), '학부모 총회가 3/10 → 3/9로 바뀌었어요');
+  assert.equal(n('2027-03-09', '2027-03-10'), '학부모 총회가 3/9 → 3/10으로 바뀌었어요');
+  assert.equal(n('2027-03-02', '2027-03-03'), '학부모 총회가 3/2 → 3/3으로 바뀌었어요');
+  assert.equal(n('2027-03-02', '2027-03-07'), '학부모 총회가 3/2 → 3/7로 바뀌었어요');
+  assert.equal(S.noticeText({ summary: S.auditSummary('update', '현장체험학습', { date: { from: '2027-03-02', to: '2027-03-04' } }) }), '현장체험학습이 3/2 → 3/4로 바뀌었어요');
+  assert.equal(S.noticeText({ summary: '협의회 시간·장소 수정' }), '협의회 시간·장소 수정');
+});
