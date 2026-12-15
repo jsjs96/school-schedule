@@ -20,7 +20,7 @@
  * 문서 ID·Firebase 정보는 앱이 부를 때마다 보내 줘요(이 파일에는 학교 정보를 적지 않아요).
  */
 
-var GAS_VERSION = '10';
+var GAS_VERSION = '11';
 
 /* ======================= 순수 도우미 (시험 가능) ======================= */
 
@@ -34,6 +34,13 @@ function addDaysYmd(ymd, n) { return new Date(utc(ymd).getTime() + n * 86400000)
 function isRealYmd(ymd) { return /^\d{4}-\d{2}-\d{2}$/.test(ymd) && addDaysYmd(ymd, 0) === ymd; }
 /* 학년도 Y의 m월 → 실제 연도 (3~12월은 Y, 1~2월은 Y+1) */
 function yearForMonth(schoolYear, m) { return m >= 3 ? schoolYear : schoolYear + 1; }
+/* 주간계획 날짜 칸 → 'YYYY-MM-DD'. 같은 표의 바로 앞 칸(prevYmd)보다 앞 해가 되지 않게 해요.
+   2월 마지막 주 탭의 3/1~3/3은 다음 학년도(Y+1년) 3월이에요. */
+function weekLabelYmd(schoolYear, p, prevYmd) {
+  var y = yearForMonth(schoolYear, p.m);
+  if (prevYmd && +prevYmd.slice(0, 4) > y) y = +prevYmd.slice(0, 4);
+  return ymdOf(y, p.m, p.d);
+}
 function norm(s) { return String(s == null ? '' : s).replace(/\s+/g, ''); }
 
 /* 칸 글자 → 줄 목록 (빈 줄 빼고, 앞뒤 공백 정리) */
@@ -86,7 +93,7 @@ function checkWeeklyLabels(labels, schoolYear) {
   labels.forEach(function (t) {
     var p = parseWeekLabel(t);
     if (!p) return;
-    var y = yearForMonth(schoolYear, p.m), ymd = ymdOf(y, p.m, p.d);
+    var ymd = weekLabelYmd(schoolYear, p, prev);
     if (!isRealYmd(ymd)) { issues.push(norm(t) + ': 없는 날짜예요.'); return; }
     var real = WD[weekdayOf(ymd)];
     if (prev) {
@@ -148,7 +155,7 @@ function weeklyCells(doc, schoolYear) {
   var map = {};
   allTabs(doc).forEach(function (tab) {
     tab.body.getTables().forEach(function (tbl) {
-      var head = -1, cols = {};
+      var head = -1, cols = {}, prev = null;
       for (var r = 0; r < tbl.getNumRows(); r++) {
         var texts = rowTexts(tbl.getRow(r));
         if (head < 0) {
@@ -158,7 +165,8 @@ function weeklyCells(doc, schoolYear) {
         }
         var p = parseWeekLabel(texts[0]);
         if (!p) continue;
-        var ymd = ymdOf(yearForMonth(schoolYear, p.m), p.m, p.d);
+        var ymd = weekLabelYmd(schoolYear, p, prev);
+        if (isRealYmd(ymd)) prev = ymd;
         var row = tbl.getRow(r);
         (map[ymd] = map[ymd] || []).push({
           act: row.getCell(cols.act),
