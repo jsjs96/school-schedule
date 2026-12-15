@@ -358,3 +358,32 @@ test('시간표: 시수 현황 (오늘까지·학년말 예상·상태)', () => 
   assert.ok(!S.can({ id: 't2', role: 'user' }, 'timetable.edit', SUBS[0]));
   assert.ok(S.can({ id: 'x', role: 'admin' }, 'timetable.edit', SUBS[0]));
 });
+
+/* ---------- 8단계: 구글 문서 연동 ---------- */
+test('문서 연동: 날짜 칸 줄 만들기, 문서 줄 읽기, 줄 비교, 문서 ID', () => {
+  const rooms = [{ id: 'hall', name: '강당' }];
+  const E = (o) => ({ ...S.normalizeEvent({ date: '2027-03-09', ...o }), id: o.id });
+  const evs = [
+    E({ id: 'a', title: '학부모 총회', time: { type: 'period', p1: 6, p2: 7 }, place: { type: 'room', roomId: 'hall' }, docSync: { weekly: true, monthly: true }, dept: '교무부' }),
+    E({ id: 'b', title: '6학년 진단평가', time: { type: 'period', p1: 1, p2: 3 }, docSync: { weekly: true, monthly: true }, dept: '연구부' }),
+    E({ id: 'c', title: '안 넣는 일정', docSync: { weekly: false } }),
+    E({ id: 'd', kind: 'duty', dutyStaffName: '박서윤', dutyType: '출장', memo: '교육청', time: { type: 'allDay' } }),
+    E({ id: 'h', kind: 'holiday', title: '삼일절' })
+  ];
+  assert.deepEqual(S.docDayLines(evs, set, rooms), {
+    weekly: { act: ['09:00~11:30(1~3교시) 6학년 진단평가', '14:10~15:40(6~7교시) 학부모 총회(강당)'], duty: ['박서윤 출장(교육청)'] },
+    monthly: { event: ['09:00~11:30(1~3교시) 6학년 진단평가', '14:10~15:40(6~7교시) 학부모 총회(강당)'], owner: ['연구부', '교무부'] }
+  });
+  assert.deepEqual(S.parseDocLine('14:10~15:40(6~7교시) 학부모 총회(강당)', set), { title: '학부모 총회', time: { type: 'period', p1: 6, p2: 7 }, place: '강당' });
+  assert.deepEqual(S.parseDocLine('9:30~10:00 교직원 회의', set), { title: '교직원 회의', time: { type: 'clock', start: '09:30', end: '10:00' }, place: '' });
+  assert.deepEqual(S.parseDocLine('현장체험학습(순천만)', set), { title: '현장체험학습', time: { type: 'allDay' }, place: '순천만' });
+  assert.deepEqual(S.docLineDiff(['학부모 총회', '진단평가'], ['*삼일절', '학부모  총회', '과학의 날']), { added: ['과학의 날'], removed: ['진단평가'] });
+  const id = '1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
+  assert.equal(S.extractDocId(`https://docs.google.com/document/d/${id}/edit?tab=t.0`), id);
+  assert.equal(S.extractDocId(` ${id} `), id);
+  assert.equal(S.extractDocId(''), '');
+  assert.equal(S.extractDocId('문서'), null);
+  assert.equal(S.docStateFrom('done', true), 'done');
+  assert.equal(S.docStateFrom('notfound', true), 'error');
+  assert.equal(S.docStateFrom('done', false), null);
+});

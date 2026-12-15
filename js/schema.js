@@ -812,3 +812,63 @@ export function ttWeekLabel(week, settings) {
   const mon = weekMonday(week, settings);
   return `${week}주차 · ${docDateLabel(mon)} ~ ${docDateLabel(addDays(mon, 4))}`;
 }
+
+/* ---------- 구글 문서 연동 (8단계) ----------
+   앱이 그 날짜 칸에 쓸 줄을 만들고(앱스 스크립트가 받아서 써요), 문서에서 바뀐 줄을 일정 입력으로 옮겨요. */
+export const DOC_FIELD_LABEL = { 'weekly.act': '주간계획 · 주요 교육 활동', 'weekly.duty': '주간계획 · 근무상황', 'monthly.event': '월간계획 · 주요 행사', 'monthly.owner': '월간계획 · 담당' };
+
+/* 한 날짜의 일정들 → 문서 칸별 줄. 휴일은 쓰지 않아요(문서의 *공휴일 줄은 그대로). 시간순. */
+export function docDayLines(events, settings, rooms = []) {
+  const sorted = [...events].filter(e => e.kind !== 'holiday')
+    .sort((a, b) => startMinute(a.time, settings) - startMinute(b.time, settings) || String(a.title).localeCompare(String(b.title), 'ko'));
+  const line = (e) => docLine(e, settings, placeLabel(e.place, rooms));
+  const mon = sorted.filter(e => e.kind === 'event' && e.docSync?.monthly);
+  return {
+    weekly: { act: sorted.filter(e => e.kind === 'event' && e.docSync?.weekly).map(line), duty: sorted.filter(e => e.kind === 'duty' && e.docSync?.weekly).map(line) },
+    monthly: { event: mon.map(line), owner: [...new Set(mon.map(e => e.dept).filter(Boolean))] }
+  };
+}
+
+/* 문서 줄 → 일정 입력에 미리 채울 값. "14:10~15:40(6~7교시) 학부모 총회(강당)" */
+export function parseDocLine(line, settings) {
+  let s = String(line || '').trim().replace(/^\*/, '');
+  let time = { type: 'allDay' };
+  const m = s.match(/^(\d{1,2}:\d{2})\s*~\s*(\d{1,2}:\d{2})\s*(?:\((\d{1,2})(?:~(\d{1,2}))?교시\))?\s*/);
+  if (m) {
+    s = s.slice(m[0].length);
+    const hm = (x) => x.padStart(5, '0');
+    const n = (settings.periods || []).length;
+    if (m[3] && +m[3] <= n && +(m[4] || m[3]) <= n) time = { type: 'period', p1: +m[3], p2: +(m[4] || m[3]) };
+    else time = { type: 'clock', start: hm(m[1]), end: hm(m[2]) };
+  }
+  let place = '';
+  const pm = s.match(/\(([^()]+)\)\s*$/);
+  if (pm) { place = pm[1].trim(); s = s.slice(0, pm.index).trim(); }
+  return { title: s.trim(), time, place };
+}
+
+/* 줄 비교 (공백·* 공휴일 줄 무시) → { added, removed } */
+export function docLineDiff(appLines = [], docLines = []) {
+  const n = (x) => String(x).replace(/\s+/g, '');
+  const a = appLines.filter(l => !/^\*/.test(l)), d = docLines.filter(l => !/^\*/.test(l));
+  const an = a.map(n), dn = d.map(n);
+  return { added: d.filter((l, i) => !an.includes(dn[i])), removed: a.filter((l, i) => !dn.includes(an[i])) };
+}
+
+/* 구글 문서 주소나 ID → ID ('' = 비움, null = 알아볼 수 없음) */
+export function extractDocId(v) {
+  const s = String(v || '').trim();
+  if (!s) return '';
+  const m = s.match(/\/d\/([A-Za-z0-9_-]{20,})/);
+  if (m) return m[1];
+  return /^[A-Za-z0-9_-]{20,}$/.test(s) ? s : null;
+}
+export const docUrl = (id) => `https://docs.google.com/document/d/${id}/edit`;
+export const DOC_MONTHS = [3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 1, 2];
+
+/* 앱스 스크립트 결과 → 일정의 docState 값 */
+export function docStateFrom(result, on) {
+  if (!on) return null;
+  if (!result) return 'error';
+  return result === 'done' ? 'done' : result === 'skip' ? null : 'error';
+}
