@@ -68,3 +68,42 @@ export function whenText(ts) {
   if (d.toDateString() === y.toDateString()) return `어제 ${hm}`;
   return `${d.getMonth() + 1}월 ${d.getDate()}일 ${hm}`;
 }
+
+/* 작은 입력 창 (관리자 화면 등). body: 입력 칸 HTML.
+   onSubmit(form) → 문제가 있으면 문장을 돌려주거나 던지고, 없으면 아무것도 안 돌려줘요(창이 닫혀요).
+   → 저장했으면 true, 닫았으면 false */
+export function sheetForm({ title, body, saveLabel = '저장', onSubmit, onReady }) {
+  return new Promise((resolve) => {
+    const opener = document.activeElement;
+    const back = document.createElement('div');
+    back.className = 'sheet-back'; back.dataset.sheetForm = '';
+    back.innerHTML = `<form class="sheet sheet-sm" role="dialog" aria-modal="true" aria-labelledby="sfT" novalidate>
+      <div class="sheet-head"><button type="button" class="link-btn" data-x>취소</button><h2 id="sfT">${esc(title)}</h2><span style="width:56px"></span></div>
+      <div class="sheet-body">${body}<div class="msg msg-err" role="alert" data-err hidden></div></div>
+      <div class="sheet-foot"><button type="submit" class="btn btn-primary btn-block" data-save>${esc(saveLabel)}</button></div>
+    </form>`;
+    document.body.appendChild(back);
+    document.body.classList.add('no-scroll');
+    const form = $('form', back);
+    // Esc는 문서 전체에서 받아요 (확인 창이 닫힌 뒤 포커스가 창 밖으로 가도 닫히게)
+    const onKey = (e) => { if (e.key === 'Escape' && !document.querySelector('[data-ask]') && document.body.lastElementChild === back) close(false); };
+    const close = (v) => { document.removeEventListener('keydown', onKey); back.remove(); document.body.classList.remove('no-scroll'); opener?.focus?.(); resolve(v); };
+    $('[data-x]', back).addEventListener('click', () => close(false));
+    document.addEventListener('keydown', onKey);
+    let busy = false;
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (busy) return;
+      const err = $('[data-err]', form), btn = $('[data-save]', form);
+      err.hidden = true; busy = true; btn.disabled = true;
+      let msg = '';
+      try { msg = await onSubmit(form); } catch (x) { msg = x.message?.match(/[가-힣]/) ? x.message : '저장하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.'; console.error(x); }
+      busy = false; btn.disabled = false;
+      if (msg === 'stay') { btn.focus(); return; }                          // 물어본 뒤 취소: 창을 그대로 둬요
+      if (msg) { err.textContent = msg; err.hidden = false; return; }
+      close(true);
+    });
+    onReady?.(form);
+    (form.querySelector('input:not([type=hidden]), select, textarea') || form.querySelector('[data-save]')).focus();
+  });
+}

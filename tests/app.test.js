@@ -104,7 +104,8 @@ test('관리자는 관리자 메뉴가 보여요', async () => {
   await login(page, '김교무', '1111');
   await page.locator('.menu a', { hasText: '관리자' }).waitFor();
   assert.equal(await page.locator('#content .page-title').innerText(), '관리자');
-  assert.match(await page.locator('#content').innerText(), /5단계에서 만들어요/);
+  await page.locator('[data-tab="staff"][aria-selected="true"]').waitFor();
+  await page.locator('[data-rows] tr', { hasText: '한결' }).waitFor();
   await ctx.close();
 });
 

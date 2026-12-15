@@ -181,3 +181,49 @@ test('이번 주 일정: 몇 주·날짜 범위·알림 문구', () => {
   assert.equal(S.noticeText({ summary: S.auditSummary('update', '현장체험학습', { date: { from: '2027-03-02', to: '2027-03-04' } }) }), '현장체험학습이 3/2 → 3/4로 바뀌었어요');
   assert.equal(S.noticeText({ summary: '협의회 시간·장소 수정' }), '협의회 시간·장소 수정');
 });
+
+test('관리자: 학교 설정 검사', () => {
+  assert.deepEqual(S.validateSettings(set), []);
+  const bad = (patch) => S.validateSettings({ ...set, ...patch });
+  assert.deepEqual(bad({ firstMonday: '2027-03-02' }), ['1학기 첫 주는 월요일 날짜로 골라 주세요.']);
+  assert.deepEqual(bad({ sem2Monday: '2027-02-22' }), ['2학기 첫 주는 1학기 첫 주보다 뒤여야 해요.']);
+  assert.deepEqual(bad({ allDayPeriods: 9 }), ['종일 행사 교시는 1~8 사이여야 해요.']);
+  const ps = structuredClone(set.periods); ps[0].end = '08:50';
+  assert.deepEqual(bad({ periods: ps }), ['1교시는 끝나는 시각이 시작보다 늦어야 해요.']);
+  const ps2 = structuredClone(set.periods); ps2[1].start = '09:30';
+  assert.deepEqual(bad({ periods: ps2 }), ['2교시가 앞 교시와 겹쳐요.']);
+  assert.deepEqual(bad({ vacations: [{ name: '여름방학', start: '2027-08-22', end: '2027-07-24' }] }), ['여름방학 날짜를 확인해 주세요.']);
+  assert.deepEqual(bad({ subjects: [{ id: 'a', name: '과학' }, { id: 'b', name: '과학' }] }), ['같은 과목이 두 번 있어요.']);
+  assert.deepEqual(bad({ depts: ['교무부', ''] }), ['빈 부서 이름이 있어요.']);
+  assert.equal(S.newSubjectId(['sci', 's3', 's4']), 's5');
+  assert.equal(S.newSubjectId(['s1']), 's2');
+  const n = S.nextYearSettings(set);
+  assert.deepEqual([n.year, n.firstMonday, n.sem2Monday], [2028, '2028-02-28', '2028-08-21']);   // 2028-03-02 목요일 → 그 주 월요일
+  assert.deepEqual(n.vacations[1], { name: '겨울방학', start: '2029-01-08', end: '2029-02-28' });
+  assert.deepEqual(S.validateSettings(n), []);
+  assert.equal(S.periodsText([3, 1, 2, 5]), '1~3, 5교시');
+  assert.equal(S.periodsText([]), '없음');
+});
+
+test('관리자: 명단·휴일 붙여 넣기', () => {
+  const r = S.parseStaffPaste('이름\t소속\t학년\t부서\n김교무\t교무부장\t\t교무부\n한결\t6학년 담임\t6학년\t연구부\n이하나, 1학년 담임, 1\n\n박서윤\t교과\t7\n최민수\t\t\t없는부\n한결\t중복', { depts: set.depts, existingNames: ['김교무'] });
+  assert.deepEqual(r.rows, [
+    { name: '한결', position: '6학년 담임', grade: 6, dept: '연구부' },
+    { name: '이하나', position: '1학년 담임', grade: 1, dept: null }
+  ]);
+  assert.equal(r.errors.length, 4);
+  assert.match(r.errors[0], /2째 줄: '김교무'은\(는\) 이미 명단에 있어요/);
+  assert.match(r.errors[1], /학년은 1~6/);
+  assert.match(r.errors[2], /없는 부서/);
+  assert.match(r.errors[3], /'한결'은\(는\) 이미/);
+
+  const h = S.parseHolidayPaste('3/1 삼일절\n*5/5 어린이날\n2027-06-03 개교기념일 재량휴업일\n9/14~9/16 추석 연휴\n1/1 신정\n엉터리\n2/30 없는날', 2027);
+  assert.deepEqual(h.rows.map(x => `${x.date} ${x.title} ${x.holidayType}`), [
+    '2027-03-01 삼일절 공휴일', '2027-05-05 어린이날 공휴일', '2027-06-03 개교기념일 재량휴업일 재량휴업일',
+    '2027-09-14 추석 연휴 공휴일', '2027-09-15 추석 연휴 공휴일', '2027-09-16 추석 연휴 공휴일', '2028-01-01 신정 공휴일']);
+  assert.equal(h.errors.length, 2);
+  const p = S.parseHolidayPaste(S.HOLIDAY_PRESET[2027], 2027);
+  assert.deepEqual(p.errors, []);
+  assert.equal(p.rows.length, 19);
+  assert.ok(p.rows.every(x => x.date >= '2027-03-01' && x.date <= '2028-02-29'));
+});

@@ -325,7 +325,8 @@ export function diffFields(before = {}, after = {}) {
   return out;
 }
 
-const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류' };
+export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
+  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
 export function auditSummary(action, label, changes = {}) {
@@ -386,4 +387,146 @@ function josaRo(w) {                                        // 날짜(3/9)는 �
   const last = String(w).trim().slice(-1);
   if (/[178]/.test(last)) return '로';
   return hasBatchim(w) ? '으로' : '로';
+}
+
+
+/* ---------- 관리자 화면 ---------- */
+
+/* 학교 설정 검사. 문제가 있으면 문장 목록, 없으면 [] */
+export function validateSettings(st) {
+  const errs = [];
+  if (!Number.isInteger(st.year) || st.year < 2020 || st.year > 2100) errs.push('학년도를 확인해 주세요.');
+  const ps = st.periods || [];
+  if (!ps.length) errs.push('교시가 하나도 없어요.');
+  let prev = -1;
+  ps.forEach((p, i) => {
+    if (p.no !== i + 1) errs.push('교시 번호가 1부터 차례대로가 아니에요.');
+    if (!isValidHm(p.start) || !isValidHm(p.end)) { errs.push(`${p.no}교시 시각을 00:00 형식으로 써 주세요.`); return; }
+    if (toMin(p.start) >= toMin(p.end)) errs.push(`${p.no}교시는 끝나는 시각이 시작보다 늦어야 해요.`);
+    if (toMin(p.start) < prev) errs.push(`${p.no}교시가 앞 교시와 겹쳐요.`);
+    prev = toMin(p.end);
+  });
+  if (st.lunch && (!isValidHm(st.lunch.start) || !isValidHm(st.lunch.end) || toMin(st.lunch.start) >= toMin(st.lunch.end))) errs.push('점심시간을 확인해 주세요.');
+  if (!Number.isInteger(st.allDayPeriods) || st.allDayPeriods < 1 || st.allDayPeriods > ps.length) errs.push(`종일 행사 교시는 1~${ps.length} 사이여야 해요.`);
+  if (!isValidYmd(st.firstMonday) || weekday(st.firstMonday) !== 1) errs.push('1학기 첫 주는 월요일 날짜로 골라 주세요.');
+  if (!isValidYmd(st.sem2Monday) || weekday(st.sem2Monday) !== 1) errs.push('2학기 첫 주는 월요일 날짜로 골라 주세요.');
+  else if (isValidYmd(st.firstMonday) && st.sem2Monday <= st.firstMonday) errs.push('2학기 첫 주는 1학기 첫 주보다 뒤여야 해요.');
+  (st.vacations || []).forEach(v => {
+    if (!String(v.name || '').trim()) errs.push('방학 이름을 써 주세요.');
+    if (!isValidYmd(v.start) || !isValidYmd(v.end) || v.start > v.end) errs.push(`${v.name || '방학'} 날짜를 확인해 주세요.`);
+  });
+  const dupe = (list) => list.length !== new Set(list).size;
+  const depts = (st.depts || []).map(x => String(x).trim());
+  if (depts.some(x => !x)) errs.push('빈 부서 이름이 있어요.');
+  if (dupe(depts)) errs.push('같은 부서 이름이 두 번 있어요.');
+  const dts = (st.dutyTypes || []).map(x => String(x).trim());
+  if (!dts.length || dts.some(x => !x)) errs.push('근무상황 종류를 확인해 주세요.');
+  const subs = (st.subjects || []).map(x => String(x.name || '').trim());
+  if (subs.some(x => !x)) errs.push('빈 과목 이름이 있어요.');
+  if (dupe(subs)) errs.push('같은 과목이 두 번 있어요.');
+  return [...new Set(errs)];
+}
+
+/* 과목 id: 기존 id와 겹치지 않는 짧은 영문 id */
+export function newSubjectId(existing = []) {
+  let i = existing.length + 1;
+  while (existing.includes(`s${i}`)) i++;
+  return `s${i}`;
+}
+
+/* 엑셀에서 복사한 명단 붙여 넣기: 한 줄에 "이름 [탭] 소속 [탭] 학년 [탭] 부서" (쉼표도 돼요). 첫 줄이 제목이면 건너뛰어요.
+   → { rows: [{ name, position, grade, dept }], errors: [문장] } */
+export function parseStaffPaste(text, { depts = [], existingNames = [] } = {}) {
+  const rows = [], errors = [];
+  const seen = new Set(existingNames.map(n => n.trim()));
+  String(text || '').split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    const cells = (line.includes('\t') ? line.split('\t') : line.split(',')).map(c => c.trim());
+    const [name, position = '', gradeTxt = '', dept = ''] = cells;
+    if (i === 0 && /^이름$/.test(name)) return;
+    if (!name) { errors.push(`${i + 1}째 줄: 이름이 비어 있어요.`); return; }
+    if (name.length > 30) { errors.push(`${i + 1}째 줄: 이름이 너무 길어요.`); return; }
+    if (seen.has(name)) { errors.push(`${i + 1}째 줄: '${name}'은(는) 이미 명단에 있어요.`); return; }
+    const g = gradeTxt.replace(/학년/, '');
+    let grade = null;
+    if (g) { if (/^[1-6]$/.test(g)) grade = +g; else { errors.push(`${i + 1}째 줄: 학년은 1~6 숫자로 써 주세요.`); return; } }
+    if (dept && depts.length && !depts.includes(dept)) { errors.push(`${i + 1}째 줄: '${dept}'은(는) 없는 부서예요.`); return; }
+    seen.add(name);
+    rows.push({ name, position, grade, dept: dept || null });
+  });
+  return { rows, errors };
+}
+
+/* 학사일정(휴일) 붙여 넣기: 한 줄에 "날짜 이름" — 날짜는 2027-03-01 또는 3/1, 끝에 "재량"이 있으면 재량휴업일.
+   "5/3~5/4 재량휴업일" 처럼 기간도 돼요(토·일은 빼요). 3~12월은 학년도, 1~2월은 다음 해로 봐요.
+   → { rows: [{ date, title, holidayType }], errors } */
+export function parseHolidayPaste(text, schoolYear) {
+  const rows = [], errors = [];
+  const toYmd = (t) => {
+    let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(t);
+    if (m) { const s = `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`; return isValidYmd(s) ? s : null; }
+    m = /^(\d{1,2})[/.](\d{1,2})\.?$/.exec(t);
+    if (m) { const mo = +m[1], y = mo >= 3 ? schoolYear : schoolYear + 1; const s = `${y}-${String(mo).padStart(2, '0')}-${String(m[2]).padStart(2, '0')}`; return isValidYmd(s) ? s : null; }
+    return null;
+  };
+  String(text || '').split(/\r?\n/).forEach((raw, i) => {
+    const line = raw.replace(/^\*/, '').trim();
+    if (!line) return;
+    const m = /^(\S+?)(?:\s*~\s*(\S+))?\s+(.+)$/.exec(line);
+    if (!m) { errors.push(`${i + 1}째 줄: "날짜 이름" 형식으로 써 주세요.`); return; }
+    const a = toYmd(m[1]), b = m[2] ? toYmd(m[2]) : a;
+    if (!a || !b || b < a) { errors.push(`${i + 1}째 줄: 날짜를 알아볼 수 없어요.`); return; }
+    let title = m[3].replace(/^\*/, '').trim();
+    const holidayType = /재량/.test(title) ? '재량휴업일' : '공휴일';
+    if (title.length > 100) { errors.push(`${i + 1}째 줄: 이름이 너무 길어요.`); return; }
+    for (const date of (a === b ? [a] : dateRange(a, b))) rows.push({ date, title, holidayType });
+  });
+  return { rows, errors };
+}
+
+/* 학년도 공휴일 미리 채우기 (붙여 넣기 칸에 넣어 주는 예시예요. 저장 전에 꼭 확인해 주세요).
+   음력 공휴일과 대체공휴일은 해마다 달라서 아는 해만 넣었어요. */
+export const HOLIDAY_PRESET = {
+  2027: `3/1 삼일절
+5/5 어린이날
+5/13 부처님오신날
+6/6 현충일
+8/15 광복절
+8/16 대체공휴일(광복절)
+9/14~9/16 추석 연휴
+10/3 개천절
+10/4 대체공휴일(개천절)
+10/9 한글날
+10/11 대체공휴일(한글날)
+12/25 성탄절
+12/27 대체공휴일(성탄절)
+1/1 신정
+1/25~1/27 설 연휴`
+};
+
+/* 예약 가능 교시 글자: [1,2,3,4,5,6] → "1~6교시", [1,2,3,5] → "1~3, 5교시" */
+export function periodsText(list = []) {
+  const a = [...new Set(list.map(Number))].sort((x, y) => x - y);
+  if (!a.length) return '없음';
+  const parts = [];
+  for (let i = 0; i < a.length; i++) {
+    let j = i;
+    while (j + 1 < a.length && a[j + 1] === a[j] + 1) j++;
+    parts.push(i === j ? `${a[i]}` : `${a[i]}~${a[j]}`);
+    i = j;
+  }
+  return `${parts.join(', ')}교시`;
+}
+
+/* 다음 학년도로 넘기기: 학년도 +1, 날짜는 1년 뒤(첫 주는 3/2이 든 주 월요일, 2학기는 가장 가까운 월요일). 교시·부서·과목은 그대로. */
+export function nextYearSettings(st) {
+  const y = st.year + 1;
+  const plusYear = (d) => { const [a, m, dd] = d.split('-').map(Number); const t = `${a + 1}-${String(m).padStart(2, '0')}-${String(dd).padStart(2, '0')}`; return isValidYmd(t) ? t : `${a + 1}-${String(m).padStart(2, '0')}-28`; };
+  const nearMonday = (d) => { let off = (1 - weekday(d) + 7) % 7; if (off > 3) off -= 7; return addDays(d, off); };
+  return {
+    ...st, year: y,
+    firstMonday: mondayOf(`${y}-03-02`),
+    sem2Monday: nearMonday(plusYear(st.sem2Monday)),
+    vacations: (st.vacations || []).map(v => ({ ...v, start: plusYear(v.start), end: plusYear(v.end) }))
+  };
 }

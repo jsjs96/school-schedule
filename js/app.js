@@ -20,7 +20,7 @@ const ROUTES = [
   { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', step: 8, desc: '주간계획 문서에 들어갈 내용 보기' },
   { id: 'duty', label: '근무상황', side: true, tab: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },
   { id: 'mine', label: '내가 등록한 일정', side: true, load: async () => (await import(`./lists.js?v=${V}`)).mountMine },
-  { id: 'admin', label: '관리자', side: true, admin: true, step: 5, desc: '교직원·권한, 특별실·교시, 학년도 설정, 문서 연동, 수정 이력' },
+  { id: 'admin', label: '관리자', side: true, admin: true, load: async () => (await import(`./admin.js?v=${V}`)).mount },
   { id: 'more', label: '더보기', tab: '더보기' }
 ];
 const routeOf = (id) => ROUTES.find(r => r.id === id);
