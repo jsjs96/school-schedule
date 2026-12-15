@@ -1,0 +1,15 @@
+{
+  "name": "bonggang-schedule-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:unit": "node --test unit.test.js",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-bonggang \"node --test --test-concurrency=1 rules.test.js setup.test.js app.test.js calendar.test.js\"",
+    "test": "npm run test:unit && npm run test:rules"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^3.0.4",
+    "firebase": "10.9.0",
+    "firebase-tools": "^13.35.1"
+  }
+}

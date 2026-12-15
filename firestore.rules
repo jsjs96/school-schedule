@@ -1,0 +1,94 @@
+rules_version = '2';
+// 봉강초 교무일정 — Firestore 보안 규칙
+// Firebase 콘솔 → Firestore Database → 규칙 탭에 이 파일 내용을 통째로 붙여 넣고 "게시"를 눌러요.
+//
+// 로그인은 VEGA처럼 이름·비밀번호를 앱에서 비교해요(Firebase Auth 없음). 그래서 규칙이 "누가" 쓰는지는 알 수 없어요.
+// 대신 아래를 막아요.
+//   - 정해진 컬렉션 말고 다른 곳에 쓰기
+//   - 필수 항목이 빠졌거나 형식이 틀린 문서 (앱 오류로 데이터가 깨지는 것 방지)
+//   - 수정 이력(auditLog)을 고치거나 지우기
+//   - 설정 문서(settings)·교직원 문서 지우기
+// "테스트 모드"로 만들면 30일 뒤 모든 접근이 막혀요. 꼭 이 규칙으로 바꿔 주세요.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function d() { return request.resource.data; }
+    function isStr(v, max) { return v is string && v.size() <= max; }
+    function isYmd(v) { return v is string && v.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$'); }
+
+    // 교직원 명단
+    match /staff/{id} {
+      allow read: if true;
+      allow create, update: if isStr(d().name, 30) && d().name.size() > 0
+        && d().role in ['user', 'editor', 'admin']
+        && d().pw is string && d().pw.matches('^[0-9]{4}$')
+        && d().active is bool;
+      allow delete: if false;          // 퇴직·전출은 active=false로 숨겨요 (이력의 이름을 지키려고)
+    }
+
+    // 일정·근무상황·휴일
+    match /events/{id} {
+      allow read: if true;
+      allow create, update: if d().kind in ['event', 'duty', 'holiday']
+        && isStr(d().title, 100)
+        && isYmd(d().date)
+        && d().time is map && d().time.type in ['period', 'allDay', 'clock']
+        && d().grades is list && d().grades.size() <= 6
+        && d().place is map
+        && d().createdBy is string
+        && (request.method == 'create' || d().createdBy == resource.data.createdBy);   // 작성자는 바꿀 수 없어요
+      allow delete: if true;
+    }
+
+    // 특별실 목록
+    match /rooms/{id} {
+      allow read: if true;
+      allow create, update: if isStr(d().name, 30) && d().name.size() > 0
+        && d().periods is list && d().active is bool && d().order is number;
+      allow delete: if true;
+    }
+
+    // 특별실 예약
+    match /roomBookings/{id} {
+      allow read: if true;
+      allow create, update: if d().roomId is string && isYmd(d().date)
+        && d().p1 is int && d().p2 is int && d().p1 >= 1 && d().p1 <= d().p2 && d().p2 <= 12
+        && isStr(d().title, 100);
+      allow delete: if true;
+    }
+
+    // 설정: settings/app(학년도·교시·방학·과목), settings/docs(문서 연동)
+    match /settings/{id} {
+      allow read: if true;
+      allow create, update: if id in ['app', 'docs']
+        && (id != 'app' || (d().year is int && d().periods is list && d().allDayPeriods is int));
+      allow delete: if false;
+    }
+
+    // 시간표 (문서 id: 학년도_과목id)
+    match /timetableBase/{id} {
+      allow read: if true;
+      allow create, update: if d().year is int && d().subjectId is string && d().sem1 is map && d().sem2 is map;
+      allow delete: if true;
+    }
+    match /timetableWeeks/{id} {
+      allow read: if true;
+      allow create, update: if d().year is int && d().subjectId is string && d().weeks is map;
+      allow delete: if true;
+    }
+
+    // 수정 이력: 추가만 돼요
+    match /auditLog/{id} {
+      allow read: if true;
+      allow create: if d().action in ['create', 'update', 'delete']
+        && d().col is string && d().docId is string && isStr(d().summary, 300)
+        && d().at == request.time;     // 시각은 서버 시각만 (serverTimestamp)
+      allow update, delete: if false;
+    }
+
+    // 그 밖의 곳은 모두 막아요
+    match /{path=**} {
+      allow read, write: if false;
+    }
+  }
+}

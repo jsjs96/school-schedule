@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 버전: 파일을 고쳐 올릴 때마다 이 숫자 하나만 올려요. 모든 파일이 이 숫자로 새로 받아져요. -->
+<script>window.APP_V = '3';</script>
+<title>봉강초 교무일정</title>
+<meta name="theme-color" content="#14382F">
+<meta name="robots" content="noindex">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+<script>document.write('<link rel="stylesheet" href="css/app.css?v=' + window.APP_V + '">');</script>
+</head>
+<body>
+<div id="boot" class="boot" role="status">불러오는 중이에요…</div>
+<div id="root"></div>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script>
+  import('./js/app.js?v=' + window.APP_V).catch(function (e) {
+    console.error(e);
+    document.getElementById('boot').innerHTML = '앱을 불러오지 못했어요.<br>인터넷 연결을 확인하고 새로고침해 주세요.';
+  });
+</script>
+</body>
+</html>

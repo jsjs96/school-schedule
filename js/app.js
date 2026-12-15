@@ -1,0 +1,317 @@
+/* 봉강초 교무일정 — 앱 틀: 로그인, 비밀번호 바꾸기, 메뉴, 화면 이동, 권한 확인
+   각 화면은 mount(el) → 정리 함수 를 돌려주는 모듈이에요. 아직 없는 화면은 자리만 보여 줘요. */
+const V = new URL(import.meta.url).searchParams.get('v') || '0';
+const [S, FB, A, U, store] = await Promise.all([
+  import(`./schema.js?v=${V}`), import(`./firebase.js?v=${V}`), import(`./auth.js?v=${V}`),
+  import(`./ui.js?v=${V}`), import(`./store.js?v=${V}`)
+]);
+const { $, $$, esc } = U;
+const root = $('#root');
+const wide = window.matchMedia('(min-width: 900px)');
+
+/* ---------- 화면 목록 ---------- */
+// side: PC 왼쪽 메뉴 / tab: 휴대폰 아래 탭 / admin: 관리자만 / step: 몇 단계에서 만드는지 / load: 화면 모듈
+const ROUTES = [
+  { id: 'calendar', label: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
+  { id: 'week', label: '이번 주 일정', tab: '일정', step: 4, desc: '휴대폰 주간 목록 (날짜 띠, 날짜별 일정, 변경 알림)' },
+  { id: 'timetable', label: '시간표 대조', side: true, step: 7, desc: '1~8교시 × 월~금, 과목 수업과 행사, 겹침, 시수' },
+  { id: 'mysubject', label: '내 과목 시간표', side: true, sub: true, step: 7, desc: '바뀐 것만 입력, 실제 수업(자동), 휴업, 시수 현황' },
+  { id: 'rooms', label: '특별실 활용', side: true, step: 6, desc: '특별실 × 교시 예약표, 겹침, 비어 있는 곳, 이용률' },
+  { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', step: 8, desc: '주간계획 문서에 들어갈 내용 보기' },
+  { id: 'duty', label: '근무상황', side: true, tab: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },
+  { id: 'mine', label: '내가 등록한 일정', side: true, load: async () => (await import(`./lists.js?v=${V}`)).mountMine },
+  { id: 'admin', label: '관리자', side: true, admin: true, step: 5, desc: '교직원·권한, 특별실·교시, 학년도 설정, 문서 연동, 수정 이력' },
+  { id: 'more', label: '더보기', tab: '더보기' }
+];
+const routeOf = (id) => ROUTES.find(r => r.id === id);
+const defaultRoute = () => (wide.matches ? 'calendar' : 'week');   // 첫 화면: 기기에 따라 자동
+
+let forcePw = false;            // 초기 비밀번호면 바꾸기 전까지 닫을 수 없음
+let unmount = null;             // 지금 화면 정리 함수
+let shownRoute = null;
+
+/* ---------- 로그인 화면 ---------- */
+function renderLogin(notice = '') {
+  cleanupPage();
+  document.title = '로그인 · 봉강초 교무일정';
+  root.innerHTML = `
+  <main class="login">
+    <form class="login-card" id="loginForm" novalidate>
+      <div class="login-head">
+        <small data-year>${esc(store.settingsOrDefault().year)}학년도</small>
+        <h1>봉강초 교무일정</h1>
+        <p>이름과 비밀번호 4자리를 입력해 주세요.</p>
+      </div>
+      ${notice ? `<div class="msg msg-notice" role="status">${esc(notice)}</div>` : ''}
+      <div class="field">
+        <label for="loginName">이름</label>
+        <input class="input" id="loginName" name="username" autocomplete="username" maxlength="30" required>
+      </div>
+      <div class="field">
+        <label for="loginPw">비밀번호 <span class="muted">(처음: 0000)</span></label>
+        <div class="pw-wrap">
+          <input class="input" id="loginPw" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="current-password" required>
+          <button type="button" class="pw-eye" data-eye="loginPw" aria-label="비밀번호 보기" aria-pressed="false">${U.svg(U.ICON.eye)}</button>
+        </div>
+      </div>
+      <label class="check"><input type="checkbox" id="remember" checked> 이 기기에서 로그인 유지</label>
+      <div id="loginErr" class="msg msg-err" role="alert" hidden></div>
+      <button class="btn btn-primary btn-block" id="loginBtn" type="submit">로그인</button>
+    </form>
+  </main>`;
+  bindEyes(root);
+  $('#loginName').focus();
+  $('#loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#loginBtn'), err = $('#loginErr');
+    btn.disabled = true; btn.textContent = '확인하는 중…'; err.hidden = true;
+    const r = await A.login($('#loginName').value, $('#loginPw').value, $('#remember').checked);
+    if (!r.ok) {
+      err.textContent = r.error; err.hidden = false;
+      btn.disabled = false; btn.textContent = '로그인';
+      $('#loginPw').select();
+      return;
+    }
+    forcePw = r.mustChange;
+    startSession();
+  });
+}
+
+function bindEyes(el) {
+  $$('[data-eye]', el).forEach(b => b.addEventListener('click', () => {
+    const inp = document.getElementById(b.dataset.eye);
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    b.setAttribute('aria-pressed', String(show));
+    b.setAttribute('aria-label', show ? '비밀번호 숨기기' : '비밀번호 보기');
+  }));
+}
+
+/* ---------- 비밀번호 바꾸기 ---------- */
+function openPwModal(forced = false) {
+  closePwModal();
+  const back = document.createElement('div');
+  back.className = 'modal-back'; back.id = 'pwModal';
+  back.innerHTML = `
+  <form class="modal" role="dialog" aria-modal="true" aria-labelledby="pwTitle" novalidate>
+    <h2 id="pwTitle">비밀번호 바꾸기</h2>
+    ${forced ? '<p class="msg msg-notice">처음 비밀번호(0000)를 쓰고 있어요. 새 비밀번호로 바꿔 주세요.</p>' : ''}
+    <div class="field">
+      <label for="newPw">새 비밀번호 (숫자 4자리)</label>
+      <div class="pw-wrap">
+        <input class="input" id="newPw" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password" required>
+        <button type="button" class="pw-eye" data-eye="newPw" aria-label="비밀번호 보기" aria-pressed="false">${U.svg(U.ICON.eye)}</button>
+      </div>
+    </div>
+    <div class="field">
+      <label for="newPw2">한 번 더</label>
+      <input class="input" id="newPw2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="new-password" required>
+    </div>
+    <p class="muted" style="font-size:13px">바꾸면 다른 기기에서는 로그아웃돼요.</p>
+    <div id="pwErr" class="msg msg-err" role="alert" hidden></div>
+    <div class="modal-actions">
+      ${forced ? '<button type="button" class="btn" id="pwLogout">로그아웃</button>' : '<button type="button" class="btn" id="pwCancel">취소</button>'}
+      <button type="submit" class="btn btn-primary" id="pwSave">바꾸기</button>
+    </div>
+  </form>`;
+  document.body.appendChild(back);
+  bindEyes(back);
+  $('#newPw').focus();
+  $('#pwCancel')?.addEventListener('click', closePwModal);
+  $('#pwLogout')?.addEventListener('click', doLogout);
+  if (!forced) back.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePwModal(); });
+  $('form', back).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('#pwSave'), err = $('#pwErr');
+    btn.disabled = true; err.hidden = true;
+    const r = await A.changePassword($('#newPw').value, $('#newPw2').value);
+    btn.disabled = false;
+    if (!r.ok) { err.textContent = r.error; err.hidden = false; return; }
+    forcePw = false;
+    closePwModal();
+    U.toast('비밀번호를 바꿨어요.');
+  });
+}
+function closePwModal() { document.getElementById('pwModal')?.remove(); }
+function closeOverlays() { closePwModal(); $$('.sheet-back, [data-ask]').forEach(x => x.remove()); document.body.classList.remove('no-scroll'); }
+
+function doLogout() {
+  A.logout();
+  store.stop();
+  closeOverlays();
+  forcePw = false;
+  history.replaceState(null, '', location.pathname + location.search);
+  renderLogin();
+}
+
+/* ---------- 앱 틀 ---------- */
+function roleText(u) {
+  const where = u.grade ? `${u.grade}학년` : (u.position || '');
+  return [where, S.ROLE_LABEL[u.role]].filter(Boolean).join(' · ');
+}
+
+function renderShell() {
+  cleanupPage();
+  const u = A.getUser();
+  const year = store.settingsOrDefault().year;
+  const items = ROUTES.filter(r => r.side && (!r.admin || S.can(u, 'admin')));
+  root.innerHTML = `
+  <div class="app">
+    <nav class="side" aria-label="주 메뉴">
+      <div class="brand"><small data-year>${esc(year)}학년도</small><b>봉강초 교무일정</b></div>
+      <div class="menu">
+        ${items.map(r => `<a href="#${r.id}" data-route="${r.id}" class="${r.sub ? 'sub' : ''}">${esc(r.label)}</a>`).join('')}
+      </div>
+      <div class="me">
+        <div class="recent" data-recent hidden></div>
+        <div class="me-row">
+          <span class="avatar" aria-hidden="true">${esc(u.name.slice(0, 1))}</span>
+          <div class="me-name"><b>${esc(u.name)} 선생님</b><span data-role-text>${esc(roleText(u))}</span></div>
+        </div>
+        <div class="me-actions">
+          <button type="button" data-act="pw">비밀번호</button>
+          <button type="button" data-act="logout">로그아웃</button>
+        </div>
+      </div>
+    </nav>
+    <div class="main">
+      <header class="topbar"><b id="topTitle"></b><small data-year>${esc(year)}학년도</small></header>
+      <div class="notice-slot" data-notice></div>
+      <main class="content" id="content" tabindex="-1"></main>
+    </div>
+    <nav class="tabs" aria-label="아래 메뉴">
+      ${ROUTES.filter(r => r.tab).map(r => `<a href="#${r.id}" data-route="${r.id}">${U.svg(U.ICON[r.tab])}${esc(r.tab)}</a>`).join('')}
+    </nav>
+  </div>`;
+  root.querySelectorAll('[data-act="pw"]').forEach(b => b.addEventListener('click', () => openPwModal(false)));
+  root.querySelectorAll('[data-act="logout"]').forEach(b => b.addEventListener('click', doLogout));
+  drawRecent(); drawNotice();
+  route(true);
+}
+
+/* 사이드바 "최근 변경": 가장 최근에 고친 일정 하나 */
+function drawRecent() {
+  const box = $('[data-recent]');
+  if (!box) return;
+  const r = store.state.recent.find(a => a.action === 'update');
+  box.hidden = !r;
+  if (!r) return;
+  box.innerHTML = `<span class="small">최근 변경</span><span class="txt">${esc(r.summary)}</span><span class="small">${esc(r.byName)} · ${esc(U.whenText(r.at))}</span>`;
+}
+
+function drawNotice() {
+  const slot = $('[data-notice]');
+  if (!slot) return;
+  slot.innerHTML = store.state.settingsMissing && S.can(A.getUser(), 'admin')
+    ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : '';
+}
+
+/* ---------- 화면 이동 ---------- */
+function currentRouteId() {
+  const id = location.hash.slice(1);
+  return routeOf(id) ? id : defaultRoute();
+}
+function cleanupPage() { try { unmount?.(); } catch (e) { console.error(e); } unmount = null; shownRoute = null; }
+
+let routeSeq = 0;
+async function route(force = false) {
+  const u = A.getUser();
+  if (!u || !$('#content')) return;
+  const id = currentRouteId();
+  const r = routeOf(id);
+  root.querySelectorAll('[data-route]').forEach(a => {
+    const on = a.dataset.route === id || (a.dataset.route === 'more' && !r.tab && !wide.matches);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  });
+  if (!force && shownRoute === id) return;
+  cleanupPage();
+  shownRoute = id;
+  $('#topTitle').textContent = r.label;
+  document.title = `${r.label} · 봉강초 교무일정`;
+  const c = $('#content');
+  c.className = `content page-${id}`;
+  if (r.admin && !S.can(u, 'admin')) {
+    c.innerHTML = `<h1 class="page-title">${esc(r.label)}</h1><div class="card" role="alert"><h2>관리자만 볼 수 있어요</h2><p class="muted">권한이 필요하면 관리자 선생님께 말씀해 주세요.</p></div>`;
+    return;
+  }
+  if (id === 'more') {
+    c.innerHTML = moreHtml(u);
+    c.querySelector('[data-act="pw"]').addEventListener('click', () => openPwModal(false));
+    c.querySelector('[data-act="logout"]').addEventListener('click', doLogout);
+    return;
+  }
+  if (!r.load) { c.innerHTML = placeholderHtml(r); return; }
+  const seq = ++routeSeq;
+  c.innerHTML = '<p class="muted">불러오는 중이에요…</p>';
+  try {
+    const mount = await r.load();
+    if (seq !== routeSeq) return;
+    c.innerHTML = '';
+    unmount = mount(c);
+  } catch (e) {
+    console.error(e);
+    c.innerHTML = '<div class="msg msg-err">화면을 불러오지 못했어요. 새로고침해 주세요.</div>';
+  }
+}
+
+function placeholderHtml(r) {
+  return `<h1 class="page-title">${esc(r.label)}</h1>
+  <div class="card"><h2>${r.step}단계에서 만들어요</h2><p class="muted" style="margin:0">${esc(r.desc)}</p></div>`;
+}
+
+function moreHtml(u) {
+  const items = ROUTES.filter(r => r.id !== 'more' && !r.tab && (!r.admin || S.can(u, 'admin')));
+  return `<h1 class="page-title">더보기</h1>
+  <div class="more-list">
+    <div class="more-me">
+      <span class="avatar" aria-hidden="true">${esc(u.name.slice(0, 1))}</span>
+      <div class="me-name"><b>${esc(u.name)} 선생님</b><span data-role-text>${esc(roleText(u))}</span></div>
+    </div>
+    ${items.map(r => `<a href="#${r.id}">${esc(r.label)}<span aria-hidden="true" class="muted">›</span></a>`).join('')}
+  </div>
+  <div class="more-list">
+    <button type="button" data-act="pw">비밀번호 바꾸기</button>
+    <button type="button" data-act="logout">로그아웃</button>
+  </div>`;
+}
+
+/* ---------- 로그인 뒤 ---------- */
+let lastRole = null;
+function startSession() {
+  const u = A.getUser();
+  lastRole = u.role;
+  store.start();
+  renderShell();
+  if (forcePw) openPwModal(true);
+  A.touchLastSeen();
+  A.watchSelf((nu, data) => {
+    if (nu.role !== lastRole) {                     // 권한이 바뀌면 메뉴와 화면을 다시 그려요
+      lastRole = nu.role;
+      renderShell();
+      U.toast(`권한이 '${S.ROLE_LABEL[nu.role]}'(으)로 바뀌었어요.`);
+    } else {
+      $$('[data-role-text]').forEach(el => { el.textContent = roleText(nu); });
+    }
+    if (data.mustChangePw && !forcePw) { forcePw = true; openPwModal(true); }
+  }, (why) => {
+    store.stop();
+    closeOverlays(); forcePw = false;
+    renderLogin(why);
+  });
+}
+
+/* ---------- 시작 ---------- */
+$('#boot').remove();
+if (!FB.configured) {
+  root.innerHTML = `<main class="login"><div class="login-card"><div class="login-head"><h1>봉강초 교무일정</h1></div>
+    <div class="msg msg-err">firebase-config.js에 설정값이 아직 없어요.</div></div></main>`;
+} else {
+  window.addEventListener('hashchange', () => route());
+  wide.addEventListener('change', () => { if (!location.hash) route(); });
+  store.watchSettings();
+  store.on((what) => {
+    if (what === 'settings') { $$('[data-year]').forEach(el => { el.textContent = `${store.settingsOrDefault().year}학년도`; }); drawNotice(); }
+    if (what === 'recent') drawRecent();
+  });
+  A.getUser() ? startSession() : renderLogin();
+}

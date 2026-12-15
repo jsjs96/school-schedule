@@ -1,0 +1,168 @@
+// js/schema.js 순수 함수 시험 (Firebase 없이 돌아가요): node --test unit.test.js
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as S from '../js/schema.js';
+
+const set = S.defaultSettings(2027);
+
+test('날짜: 요일·월요일·문서 날짜 칸', () => {
+  assert.equal(S.weekday('2027-03-02'), 2);                 // 2027-03-02 화요일
+  assert.equal(S.mondayOf('2027-03-07'), '2027-03-01');     // 일요일 → 그 주 월요일
+  assert.equal(S.docDateLabel('2027-03-02'), '3/2(화)');
+  assert.equal(S.docDateLabel('2027-03-31'), '3/31(수)');
+  assert.equal(S.docDateLabel('2027-04-02'), '4/2(금)');
+  assert.equal(S.schoolYearOf('2028-02-10'), 2027);
+  assert.equal(S.schoolYearOf('2027-03-01'), 2027);
+  assert.ok(S.isValidYmd('2028-02-29'));
+  assert.ok(!S.isValidYmd('2027-02-29'));
+});
+
+test('주 번호: 학년도 1주 = 첫 주 월요일, 2학기 주 번호', () => {
+  assert.equal(S.weekNo('2027-03-02', set), 1);
+  assert.equal(S.weekNo('2027-03-09', set), 2);
+  assert.equal(S.weekMonday(2, set), '2027-03-08');
+  assert.deepEqual(S.semesterWeek('2027-03-10', set), { semester: 1, week: 2 });
+  assert.deepEqual(S.semesterWeek('2027-08-24', set), { semester: 2, week: 1 });
+  assert.ok(S.inVacation('2027-08-01', set));
+  assert.ok(!S.inVacation('2027-08-23', set));
+});
+
+test('교시 계산: 교시·종일·시각 직접 입력', () => {
+  assert.deepEqual(S.eventPeriods({ type: 'period', p1: 6, p2: 7 }, set), [6, 7]);
+  assert.deepEqual(S.eventPeriods({ type: 'allDay' }, set), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(S.eventPeriods({ type: 'allDay' }, { ...set, allDayPeriods: 8 }), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(S.eventPeriods({ type: 'clock', start: '14:00', end: '15:00' }, set), [6]);            // 경계만 닿으면 겹침 아님
+  assert.deepEqual(S.eventPeriods({ type: 'clock', start: '13:50', end: '15:10' }, set), [5, 6, 7]);
+  assert.deepEqual(S.eventPeriods({ type: 'clock', start: '12:20', end: '13:20' }, set), []);   // 점심시간
+});
+
+test('표시 형식: 시간·문서 한 줄', () => {
+  assert.equal(S.timeLabel({ type: 'period', p1: 6, p2: 7 }, set), '14:10~15:40 (6~7교시)');
+  assert.equal(S.timeLabel({ type: 'period', p1: 7, p2: 7 }, set), '15:00~15:40 (7교시)');
+  assert.equal(S.timeLabel({ type: 'allDay' }, set), '종일');
+  const ev = S.normalizeEvent({ title: '학부모 총회', date: '2027-03-09', time: { type: 'period', p1: 6, p2: 7 }, place: { type: 'room', roomId: 'r1' } });
+  assert.equal(S.docLine(ev, set, '강당'), '14:10~15:40(6~7교시) 학부모 총회(강당)');
+  assert.equal(S.docLine({ title: '진단평가', time: { type: 'allDay' }, place: { type: 'none' } }, set), '진단평가');
+});
+
+test('일정 정리·검사', () => {
+  const ev = S.normalizeEvent({ title: ' 생존수영 ', date: '2027-03-10', grades: ['3', 3], classImpact: 'drop', time: { type: 'period', p1: '1', p2: '4' } });
+  assert.equal(ev.title, '생존수영');
+  assert.deepEqual(ev.grades, [3]);
+  assert.equal(ev.classImpact, 'drop');
+  assert.deepEqual(ev.time, { type: 'period', p1: 1, p2: 4 });
+  assert.deepEqual(ev.docSync, { weekly: true, monthly: false });
+  assert.deepEqual(S.validateEvent(ev, set), []);
+
+  const noGrade = S.normalizeEvent({ title: '교직원 연수', date: '2027-03-10', classImpact: 'drop' });
+  assert.equal(noGrade.classImpact, null);                    // 학년이 없으면 수업 처리 없음
+
+  const holiday = S.normalizeEvent({ kind: 'holiday', title: '삼일절', date: '2027-03-01', grades: [1] });
+  assert.deepEqual(holiday.grades, []);
+  assert.deepEqual(holiday.docSync, { weekly: false, monthly: false });
+
+  const bad = S.normalizeEvent({ title: '', date: '2027-02-30', time: { type: 'period', p1: 5, p2: 3 } });
+  assert.equal(S.validateEvent(bad, set).length, 3);
+});
+
+test('권한', () => {
+  const ev = { createdBy: 'u1' };
+  assert.ok(S.canEditEvent({ id: 'u1', role: 'user' }, ev));
+  assert.ok(!S.canEditEvent({ id: 'u2', role: 'user' }, ev));
+  assert.ok(S.canEditEvent({ id: 'u2', role: 'editor' }, ev));
+  assert.ok(S.canEditEvent({ id: 'u3', role: 'admin' }, ev));
+  assert.ok(!S.canEditEvent(null, ev));
+});
+
+test('특별실 예약: 일정에서 만들기·겹침', () => {
+  const ev = S.normalizeEvent({ title: '학부모 총회', date: '2027-03-09', time: { type: 'period', p1: 6, p2: 7 }, place: { type: 'room', roomId: 'hall' } });
+  const b = S.bookingFromEvent('e1', ev, set, '강당');
+  assert.deepEqual(b, { roomId: 'hall', roomName: '강당', date: '2027-03-09', p1: 6, p2: 7, title: '학부모 총회', grades: [], eventId: 'e1' });
+  assert.equal(S.bookingIdForEvent('e1'), 'ev_e1');
+  const others = [
+    { id: 'a', roomId: 'hall', date: '2027-03-09', p1: 7, p2: 8 },
+    { id: 'b', roomId: 'hall', date: '2027-03-09', p1: 1, p2: 5 },
+    { id: 'c', roomId: 'sci', date: '2027-03-09', p1: 6, p2: 6 },
+    { id: 'ev_e1', roomId: 'hall', date: '2027-03-09', p1: 6, p2: 7 }
+  ];
+  assert.deepEqual(S.bookingConflicts(b, others, 'ev_e1').map(x => x.id), ['a']);
+  assert.equal(S.bookingFromEvent('e2', { ...ev, place: { type: 'none' } }, set), null);
+});
+
+test('수정 이력: 바뀐 것만, 비밀번호는 가림', () => {
+  const before = { title: '학부모 총회', date: '2027-03-10', updatedAt: 1 };
+  const after = { title: '학부모 총회', date: '2027-03-09', updatedAt: 2 };
+  const a = S.auditEntry({ user: { id: 'u1', name: '김교무' }, action: 'update', col: 'events', docId: 'e1', label: '학부모 총회', before, after });
+  assert.deepEqual(a.changes, { date: { from: '2027-03-10', to: '2027-03-09' } });
+  assert.equal(a.summary, '학부모 총회 날짜 변경 3/10 → 3/9');
+  assert.equal(a.date, '2027-03-09');
+
+  const pw = S.auditEntry({ user: { id: 'u1', name: '김교무' }, action: 'update', col: 'staff', docId: 's1', label: '한결', before: { pw: '0000' }, after: { pw: '1234' } });
+  assert.deepEqual(pw.changes.pw, { from: '****', to: '****' });
+  assert.equal(pw.summary, '한결 비밀번호 변경');
+
+  const del = S.auditEntry({ user: { id: 'u1', name: '김교무' }, action: 'delete', col: 'staff', docId: 's1', label: '한결', before: { name: '한결', pw: '1234' } });
+  assert.deepEqual(del.before, { name: '한결' });
+  assert.equal(S.auditSummary('update', '동아리 발대식', { place: {}, title: {} }), '동아리 발대식 장소·제목 수정');
+});
+
+test('기본값 모양', () => {
+  assert.equal(set.periods.length, 8);
+  assert.equal(S.defaultRooms().length, 8);
+  assert.deepEqual(S.defaultDocSettings().weeklyDocIds, {});
+  assert.equal(S.newStaff({ name: ' 한결 ' }).name, '한결');
+  assert.equal(S.newStaff({ name: '한결' }).mustChangePw, true);
+});
+
+test('권한 표: can()', () => {
+  const user = { id: 'u1', role: 'user' }, editor = { id: 'u2', role: 'editor' }, admin = { id: 'u3', role: 'admin' };
+  assert.ok(S.can(user, 'event.create'));
+  assert.ok(S.can(user, 'event.edit', { createdBy: 'u1' }));
+  assert.ok(!S.can(user, 'event.delete', { createdBy: 'u9' }));
+  assert.ok(S.can(editor, 'event.delete', { createdBy: 'u9' }));
+  assert.ok(!S.can(user, 'holiday.edit') && S.can(editor, 'holiday.edit'));
+  assert.ok(S.can(user, 'timetable.edit', { teacherId: 'u1' }) && !S.can(user, 'timetable.edit', { teacherId: 'u5' }));
+  assert.ok(!S.can(editor, 'admin') && S.can(admin, 'admin'));
+  assert.ok(!S.can(null, 'event.create'));
+});
+
+test('새 비밀번호 검사·기기 이름', () => {
+  assert.equal(S.checkNewPw('12'), '비밀번호는 숫자 4자리예요.');
+  assert.match(S.checkNewPw('0000', '0000'), /0000이 아닌/);
+  assert.match(S.checkNewPw('1234', '1235'), /달라요/);
+  assert.equal(S.checkNewPw('1234', '1234'), '');
+  assert.equal(S.deviceLabel('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148'), '휴대폰');
+  assert.equal(S.deviceLabel('Mozilla/5.0 (Linux; Android 14; SM-X710) AppleWebKit Safari'), '패드');
+  assert.equal(S.deviceLabel('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Safari', 5), '패드');
+  assert.equal(S.deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120'), 'PC');
+});
+
+test('3단계: 범위·장소·학년 표시, 여러 날, 휴일 권한, 근무상황', () => {
+  assert.equal(S.scopeKey({ kind: 'holiday' }), 'holiday');
+  assert.equal(S.scopeKey({ kind: 'duty' }), 'duty');
+  assert.equal(S.scopeKey({ kind: 'event', scope: 'grade' }), 'grade');
+  const rooms = [{ id: 'hall', name: '강당' }];
+  assert.equal(S.placeLabel({ type: 'room', roomId: 'hall' }, rooms), '강당');
+  assert.equal(S.placeLabel({ type: 'text', text: '수영장' }), '수영장');
+  assert.equal(S.placeLabel({ type: 'none' }), '');
+  assert.equal(S.gradesLabel([1, 2, 3, 4, 5, 6]), '전 학년');
+  assert.equal(S.gradesLabel([3, 4]), '3·4학년');
+  assert.equal(S.gradesLabel([]), '');
+  assert.deepEqual(S.dateRange('2027-03-12', '2027-03-15'), ['2027-03-12', '2027-03-15']);       // 토·일 빼기
+  assert.deepEqual(S.dateRange('2027-03-12', '2027-03-15', false).length, 4);
+  assert.deepEqual(S.dateRange('2027-03-13', '2027-03-13'), ['2027-03-13']);                     // 하루면 토요일도 그대로
+  assert.deepEqual(S.dateRange('2027-03-12', '2027-03-01'), ['2027-03-12']);                     // 끝이 앞이면 하루
+  // 휴일은 작성자라도 일반이면 못 고쳐요
+  assert.ok(!S.can({ id: 'u1', role: 'user' }, 'event.edit', { kind: 'holiday', createdBy: 'u1' }));
+  assert.ok(S.can({ id: 'u2', role: 'editor' }, 'event.edit', { kind: 'holiday', createdBy: 'u1' }));
+  // 근무상황 제목·문서 줄·검사
+  const d = S.normalizeEvent({ kind: 'duty', dutyStaffId: 's', dutyStaffName: '박서윤', dutyType: '연가', date: '2027-03-09' });
+  assert.equal(d.title, '박서윤 연가');
+  assert.equal(S.docLine(d, set), '박서윤 연가');
+  assert.deepEqual(S.validateEvent(S.normalizeEvent({ kind: 'duty', dutyStaffName: '박서윤', date: '2027-03-09' }), set), ['근무상황 대상자를 골라 주세요.']);
+  // 휴일은 종일·장소 없음으로 고정
+  const h = S.normalizeEvent({ kind: 'holiday', title: '개교기념일', date: '2027-05-10', time: { type: 'period', p1: 1, p2: 2 }, place: { type: 'room', roomId: 'hall' } });
+  assert.deepEqual([h.time.type, h.place.type], ['allDay', 'none']);
+  // 수정 이력 요약: lastChange는 비교에서 빼요
+  assert.deepEqual(S.diffFields({ title: 'a', lastChange: 1 }, { title: 'a', lastChange: 2 }), {});
+});

@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>초기 설정 · 봉강초 교무일정</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root { --green:#165A49; --side:#14382F; --orange:#D9822B; --bg:#F5F6F4; --ink:#1B1F24; --line:#E1E5E1; --muted:#5B636B; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:'Noto Sans KR', system-ui, sans-serif; font-size:15px; line-height:1.6; }
+  header { background:var(--side); color:#fff; padding:18px 20px; }
+  header h1 { margin:0; font-size:18px; font-weight:700; }
+  header p { margin:2px 0 0; font-size:13px; color:#B9CFC7; }
+  main { max-width:640px; margin:0 auto; padding:20px 16px 48px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; margin-bottom:16px; }
+  h2 { font-size:16px; margin:0 0 10px; }
+  label { display:block; font-size:13px; font-weight:500; margin:12px 0 4px; }
+  input { width:100%; min-height:44px; padding:8px 12px; border:1px solid #CDD3CD; border-radius:8px; font:inherit; }
+  input:focus { outline:2px solid var(--green); outline-offset:1px; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  button { min-height:44px; padding:0 18px; border:0; border-radius:8px; font:inherit; font-weight:700; cursor:pointer; background:var(--orange); color:#fff; margin-top:16px; width:100%; }
+  button:disabled { background:#C9CEC9; cursor:not-allowed; }
+  .muted { color:var(--muted); font-size:13px; }
+  .box { border-radius:8px; padding:10px 12px; font-size:14px; margin-top:12px; }
+  .ok { background:#E3F1EC; color:var(--green); }
+  .warn { background:#FFF4E2; color:#8A4B08; }
+  .err { background:#FFF0EE; color:#B3261E; border:1px solid #C0362C; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  td { padding:6px 0; border-bottom:1px solid var(--line); vertical-align:top; }
+  td:first-child { color:var(--muted); width:38%; }
+  ul { margin:6px 0 0; padding-left:20px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>봉강초 교무일정 · 초기 설정</h1>
+  <p>Firebase를 처음 만든 뒤 한 번만 쓰는 화면이에요.</p>
+</header>
+<main>
+  <section>
+    <h2>지금 상태</h2>
+    <div id="status" class="muted">확인하는 중이에요…</div>
+  </section>
+
+  <section id="formBox" hidden>
+    <h2>처음 넣을 내용</h2>
+    <p class="muted">교시 시각·특별실·과목은 예시값으로 들어가요. 나중에 관리자 화면에서 고칠 수 있어요.</p>
+    <form id="form">
+      <div class="row">
+        <div>
+          <label for="year">학년도</label>
+          <input id="year" type="number" inputmode="numeric" min="2026" max="2100" required>
+        </div>
+        <div>
+          <label for="pw">관리자 비밀번호 (숫자 4자리)</label>
+          <input id="pw" type="password" inputmode="numeric" maxlength="4" pattern="[0-9]{4}" value="0000" required autocomplete="new-password">
+        </div>
+      </div>
+      <div class="row">
+        <div>
+          <label for="name">관리자 이름</label>
+          <input id="name" type="text" maxlength="30" required autocomplete="name">
+        </div>
+        <div>
+          <label for="position">소속</label>
+          <input id="position" type="text" maxlength="30" placeholder="예: 교무부장">
+        </div>
+      </div>
+      <div id="preview" class="box warn"></div>
+      <button id="go" type="submit">초기 설정 넣기</button>
+    </form>
+  </section>
+
+  <section id="resultBox" hidden>
+    <h2>결과</h2>
+    <div id="result"></div>
+  </section>
+</main>
+
+<script type="module">
+import { firebaseConfig, FIREBASE_SDK } from './firebase-config.js?v=2';
+import { COL, DEFAULT_YEAR, defaultSettings, defaultRooms, defaultDocSettings, newStaff, auditEntry } from './js/schema.js?v=2';
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const say = (html, cls = 'muted') => { $('status').className = cls === 'muted' ? 'muted' : 'box ' + cls; $('status').innerHTML = html; };
+
+if (!firebaseConfig.projectId) {
+  say('<b>firebase-config.js에 설정값이 아직 없어요.</b><br>Firebase 콘솔의 웹 앱 설정값을 붙여 넣고 다시 올려 주세요.', 'err');
+  throw new Error('no config');
+}
+
+const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK}`;
+const { initializeApp } = await import(`${base}/firebase-app.js`);
+const fs = await import(`${base}/firebase-firestore.js`);
+const { getFirestore, connectFirestoreEmulator, doc, getDoc, getDocs, collection, writeBatch, serverTimestamp, limit, query } = fs;
+
+const db = getFirestore(initializeApp(firebaseConfig));
+const emu = new URLSearchParams(location.search).get('emu');   // 개발용: ?emu=127.0.0.1:8080
+if (emu) { const [h, p] = emu.split(':'); connectFirestoreEmulator(db, h, +p); }
+
+$('year').value = DEFAULT_YEAR;
+const rooms = defaultRooms();
+const renderPreview = () => {
+  const s = defaultSettings(+$('year').value || DEFAULT_YEAR);
+  $('preview').innerHTML = `
+    <b>${s.year}학년도</b> · 1학기 첫 주 ${s.firstMonday} · 2학기 첫 주 ${s.sem2Monday}<br>
+    교시 ${s.periods.length}개 (${s.periods[0].start}~${s.periods.at(-1).end}) · 종일 행사 = 1~${s.allDayPeriods}교시<br>
+    특별실 ${rooms.length}곳 (${rooms.map(r => r.name).join(', ')})<br>
+    과목 ${s.subjects.map(x => x.name).join('·')} · 부서 ${s.depts.join('·')}<br>
+    구글 문서 연동: 8단계에서 관리자 화면에서 넣어요`;
+};
+$('year').addEventListener('input', renderPreview);
+
+async function check() {
+  try {
+    const [app, staff, roomSnap] = await Promise.all([
+      getDoc(doc(db, COL.settings, 'app')),
+      getDocs(query(collection(db, COL.staff), limit(50))),
+      getDocs(query(collection(db, COL.rooms), limit(50)))
+    ]);
+    if (app.exists()) {
+      const s = app.data();
+      say(`<b>이미 초기 설정이 되어 있어요.</b> 다시 넣지 않아요.
+        <table style="margin-top:8px">
+          <tr><td>학년도</td><td>${esc(s.year)}</td></tr>
+          <tr><td>교직원</td><td>${staff.size}명</td></tr>
+          <tr><td>특별실</td><td>${roomSnap.size}곳</td></tr>
+          <tr><td>교시</td><td>${(s.periods || []).length}개</td></tr>
+        </table>
+        <p class="muted" style="margin:8px 0 0">이 화면(setup.html)은 GitHub에서 지워도 괜찮아요.</p>`, 'ok');
+      return;
+    }
+    say(`Firebase에 연결됐어요 (프로젝트: <b>${esc(firebaseConfig.projectId)}</b>). 아직 초기 설정이 없어요.`);
+    $('formBox').hidden = false;
+    renderPreview();
+  } catch (e) {
+    say(`<b>Firebase에 연결하지 못했어요.</b><br>${esc(e.code || e.message)}<ul>
+      <li>Firestore Database를 만들었는지 확인해 주세요.</li>
+      <li>규칙 탭에 firestore.rules 내용을 붙여 넣고 "게시"했는지 확인해 주세요.</li></ul>`, 'err');
+  }
+}
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('name').value.trim(), pw = $('pw').value, year = +$('year').value;
+  if (!/^[0-9]{4}$/.test(pw)) { alert('비밀번호는 숫자 4자리예요.'); return; }
+  $('go').disabled = true; $('go').textContent = '넣는 중…';
+  try {
+    if ((await getDoc(doc(db, COL.settings, 'app'))).exists()) throw new Error('이미 다른 곳에서 초기 설정을 넣었어요. 새로고침해 주세요.');
+    const now = serverTimestamp();
+    const batch = writeBatch(db);
+    const adminRef = doc(collection(db, COL.staff));
+    const admin = { ...newStaff({ name, position: $('position').value.trim(), role: 'admin', pw, order: 1 }), createdAt: now };
+    const user = { id: adminRef.id, name };
+    batch.set(adminRef, admin);
+    batch.set(doc(db, COL.settings, 'app'), { ...defaultSettings(year), updatedAt: now, updatedBy: adminRef.id });
+    batch.set(doc(db, COL.settings, 'docs'), { ...defaultDocSettings(), updatedAt: now, updatedBy: adminRef.id });
+    rooms.forEach(r => batch.set(doc(collection(db, COL.rooms)), { ...r, createdAt: now }));
+    batch.set(doc(collection(db, COL.audit)), { ...auditEntry({ user, action: 'create', col: COL.settings, docId: 'app', label: `${year}학년도 초기 설정` }), at: now });
+    await batch.commit();
+    $('formBox').hidden = true;
+    $('resultBox').hidden = false;
+    $('result').innerHTML = `<div class="box ok"><b>초기 설정을 넣었어요.</b><br>
+      관리자 <b>${esc(name)}</b> 선생님으로 로그인할 수 있어요 (로그인 화면은 2단계에서 만들어요).
+      ${pw === '0000' ? '<br>처음 로그인하면 비밀번호를 바꾸라고 안내해요.' : ''}</div>`;
+    check();
+  } catch (err) {
+    $('go').disabled = false; $('go').textContent = '초기 설정 넣기';
+    alert('넣지 못했어요: ' + (err.code || err.message));
+  }
+});
+
+check();
+</script>
+</body>
+</html>
