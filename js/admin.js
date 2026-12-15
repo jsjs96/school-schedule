@@ -13,7 +13,7 @@ const TABS = [
   ['holidays', '학사일정 일괄 입력'], ['docs', '문서 연동'], ['audit', '수정 이력']
 ];
 const mem = { tab: 'staff' };
-const COL_LABEL = { events: '일정', staff: '교직원', rooms: '특별실', settings: '설정', roomBookings: '특별실 예약', timetableBase: '시간표', timetableWeeks: '시간표' };
+const COL_LABEL = { events: '일정', staff: '교직원', rooms: '특별실', settings: '설정', roomBookings: '특별실 예약', timetableBase: '시간표', timetableWeeks: '시간표', docChanges: '문서' };
 const errText = (x) => x?.message?.match(/[가-힣]/) ? x.message : '저장하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.';
 
 export function mount(el) {
@@ -237,21 +237,127 @@ function pasteForm(list) {
   });
 }
 
-/* ======================= 문서 연동 (8단계에서 채워요) ======================= */
+/* ======================= 문서 연동 ======================= */
+const GAS_CODE_URL = 'https://github.com/jsjs96/school-schedule/blob/main/gas/Code.gs';
+const DS = () => import(`./docsync.js?v=${V}`);
+
 function docsSummary(d) {
   const weekly = Object.values(d?.weeklyDocIds || {}).filter(Boolean).length;
   const line = (k, v, ok) => `<div class="kv"><span>${k}</span><span class="${ok ? 'ok' : 'muted'}">${v}</span></div>`;
+  const ls = d?.lastSync;
   return line('월간교육계획', d?.monthlyDocId ? '연결됨' : '아직 없음', !!d?.monthlyDocId)
     + line('주간 교육활동 운영 계획', weekly ? `${weekly}개 연결` : '아직 없음', !!weekly)
     + line('앱스 스크립트', d?.gasUrl ? '연결됨' : '아직 없음', !!d?.gasUrl)
-    + (d?.lastSync?.at ? line('마지막 반영', esc(U.whenText(d.lastSync.at)), true) : '')
-    + '<p class="hint">문서 연동은 8단계에서 만들어요.</p>';
+    + (ls?.at ? line('마지막 반영', `${esc(U.whenText(ls.at))} · ${esc(ls.label || '')}${ls.ok ? '' : ' · 실패'}`, ls.ok) : '')
+    + (ls && !ls.ok && ls.error ? `<p class="msg msg-err small">${esc(ls.error)}</p>` : '');
 }
 
 function mountDocs(el) {
-  el.innerHTML = `<div class="admin-narrow"><section class="card" aria-labelledby="docsT"><h2 id="docsT">구글 문서 연동</h2><div data-docs></div></section>
-    <div class="card"><h2>8단계에서 만들어요</h2><p class="muted" style="margin:0">앱스 스크립트 주소, 월간·주간 계획 문서 연결, 문서 검사(빠진 날짜 칸 찾기), 문서에서 바뀐 것 확인 후 반영</p></div></div>`;
-  const un = AD.watchDocs((d) => { $('[data-docs]', el).innerHTML = docsSummary(d); });
+  const settings = store.settingsOrDefault();
+  const y = settings.year;
+  let cur = null, dirty = false;
+  el.innerHTML = `<div class="admin-narrow">
+    <section class="card" aria-labelledby="docsT"><h2 id="docsT">구글 문서 연동</h2><div data-docs></div></section>
+    <form class="card" data-form aria-labelledby="docsF" novalidate>
+      <h2 id="docsF">연결 설정</h2>
+      <div class="field"><label for="gasUrl">앱스 스크립트 웹 앱 주소</label>
+        <input class="input mono" id="gasUrl" name="gasUrl" placeholder="https://script.google.com/macros/s/…/exec" autocomplete="off"></div>
+      <div class="field"><label for="monthlyDoc">월간교육계획 문서 (주소나 ID)</label>
+        <input class="input mono" id="monthlyDoc" name="monthlyDoc" autocomplete="off"></div>
+      <fieldset class="field docs-months"><legend>주간 교육활동 운영 계획 문서 (달마다, 주소나 ID)</legend>
+        ${S.DOC_MONTHS.map(m => `<label class="docs-month"><span>${m}월</span><input class="input mono" name="w${m}" aria-label="${m}월 주간계획 문서" autocomplete="off"></label>`).join('')}
+      </fieldset>
+      <div class="msg msg-err" data-err role="alert" hidden></div>
+      <div class="btn-row"><button type="submit" class="btn btn-primary" data-save>저장</button>
+        <button type="button" class="btn" data-ping>연결 확인</button></div>
+    </form>
+    <section class="card" aria-labelledby="docsC"><h2 id="docsC">문서 검사</h2>
+      <p class="hint">문서의 날짜 칸이 빠졌거나 요일이 틀린 곳, 표 머리가 달라 칸을 찾지 못하는 곳을 찾아요. 몇 분 걸릴 수 있어요.</p>
+      <button type="button" class="btn" data-check>문서 검사</button>
+      <div data-check-out aria-live="polite"></div></section>
+    <section class="card" aria-labelledby="docsS"><h2 id="docsS">다시 보내기 · 문서 읽기</h2>
+      <p class="hint">한 달 치 일정을 문서에 다시 써요. 문서를 새로 만들었거나 연결을 바꾼 뒤에 써요.</p>
+      <div class="btn-row"><select class="input" data-month aria-label="다시 보낼 달" style="width:auto">
+        ${S.DOC_MONTHS.map(m => `<option value="${m >= 3 ? y : y + 1}-${String(m).padStart(2, '0')}">${m}월</option>`).join('')}</select>
+        <button type="button" class="btn" data-resync>이 달 다시 보내기</button></div>
+      <p class="hint" style="margin-top:14px">문서에서 사람이 고친 줄은 앱스 스크립트가 30분마다 찾아요. 바로 찾으려면 누르세요. 찾은 것은 <a href="#weekly">주간 교육활동 계획</a>에 나와요.</p>
+      <button type="button" class="btn" data-scan>지금 문서 읽기</button></section>
+    <section class="card"><h2>앱스 스크립트 설치 (처음 한 번)</h2>
+      <ol class="steps small">
+        <li>문서를 고칠 수 있는 구글 계정으로 <a href="https://script.google.com" target="_blank" rel="noopener">script.google.com</a> → 새 프로젝트</li>
+        <li><a href="${GAS_CODE_URL}" target="_blank" rel="noopener">gas/Code.gs</a> 내용을 모두 복사해 붙여 넣고 저장</li>
+        <li>위에서 함수 <b>setup</b>을 골라 실행 → 권한 허용 (30분마다 문서 읽기가 켜져요)</li>
+        <li>배포 → 새 배포 → 유형 <b>웹 앱</b>, 실행: <b>나</b>, 액세스: <b>모든 사용자</b> → 배포</li>
+        <li>나온 웹 앱 주소(…/exec)를 위 칸에 넣고 저장 → 연결 확인</li>
+      </ol>
+      <p class="hint">Code.gs를 고친 뒤에는 배포 관리 → 수정 → 새 버전으로 다시 배포해요(주소는 그대로).</p></section>
+  </div>`;
+  const form = $('[data-form]', el);
+  const fill = (d) => {
+    form.gasUrl.value = d?.gasUrl || '';
+    form.monthlyDoc.value = d?.monthlyDocId || '';
+    for (const m of S.DOC_MONTHS) form[`w${m}`].value = d?.weeklyDocIds?.[m] || '';
+  };
+  const showCheck = (lc) => {
+    if (!lc?.at) { $('[data-check-out]', el).innerHTML = ''; return; }
+    const is = lc.issues || [];
+    $('[data-check-out]', el).innerHTML = `<p class="small muted">${esc(U.whenText(lc.at))} 검사 · ${is.length ? `<b class="err-text">${is.length}곳</b>` : '<b class="ok">문제 없음</b>'}</p>`
+      + (is.length ? `<ul class="err-list">${is.map(i => `<li><b>${esc(i.doc)}${i.tab ? ` › ${esc(i.tab)}` : ''}</b> ${esc(i.text)}</li>`).join('')}</ul>` : '');
+  };
+  form.addEventListener('input', () => { dirty = true; });
+  const un = AD.watchDocs((d) => {
+    cur = d; $('[data-docs]', el).innerHTML = docsSummary(d); showCheck(d?.lastCheck);
+    if (!dirty) fill(d);
+  });
+  const read = () => {
+    const errs = [], weeklyDocIds = {};
+    const gasUrl = form.gasUrl.value.trim();
+    if (gasUrl && !/^https:\/\/script\.google\.com\/.+\/exec$/.test(gasUrl)) errs.push('앱스 스크립트 주소는 https://script.google.com/…/exec 모양이에요.');
+    const monthlyDocId = S.extractDocId(form.monthlyDoc.value);
+    if (monthlyDocId === null) errs.push('월간교육계획 문서 주소를 알아볼 수 없어요.');
+    for (const m of S.DOC_MONTHS) {
+      const id = S.extractDocId(form[`w${m}`].value);
+      if (id === null) errs.push(`${m}월 주간계획 문서 주소를 알아볼 수 없어요.`);
+      else if (id) weeklyDocIds[m] = id;
+    }
+    return { errs, val: { gasUrl, monthlyDocId: monthlyDocId || '', weeklyDocIds } };
+  };
+  const busy = async (btn, text, fn) => {
+    const old = btn.textContent; btn.disabled = true; btn.textContent = text;
+    try { await fn(); } catch (x) { U.toast(errText(x), 6000); }
+    btn.disabled = false; btn.textContent = old;
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const { errs, val } = read();
+    const box = $('[data-err]', form);
+    box.hidden = !errs.length; box.innerHTML = errs.map(esc).join('<br>');
+    if (errs.length) return;
+    busy($('[data-save]', form), '저장 중…', async () => {
+      const m = await DS();
+      const changed = await m.saveDocsSettings(val, A.getUser());
+      dirty = false;
+      U.toast(changed ? '문서 연동 설정을 저장했어요.' : '바뀐 것이 없어요.');
+    });
+  });
+  $('[data-ping]', el).addEventListener('click', (e) => busy(e.currentTarget, '확인 중…', async () => {
+    const url = form.gasUrl.value.trim();
+    const r = await (await DS()).ping(url);
+    U.toast(`연결됐어요.${r.triggers ? '' : ' 30분마다 읽기가 꺼져 있어요. 앱스 스크립트에서 setup을 실행해 주세요.'}`, 6000);
+  }));
+  $('[data-check]', el).addEventListener('click', (e) => busy(e.currentTarget, '검사 중… (몇 분 걸려요)', async () => {
+    const is = await (await DS()).checkDocs();
+    U.toast(is.length ? `고칠 곳 ${is.length}곳을 찾았어요.` : '문서에 문제가 없어요.');
+  }));
+  $('[data-resync]', el).addEventListener('click', (e) => busy(e.currentTarget, '보내는 중…', async () => {
+    const ym = $('[data-month]', el).value;
+    const r = await (await DS()).resyncMonth(ym);
+    U.toast(r.skipped ? '앱스 스크립트 주소를 먼저 저장해 주세요.' : `${+ym.slice(5)}월을 문서에 다시 썼어요.`);
+  }));
+  $('[data-scan]', el).addEventListener('click', (e) => busy(e.currentTarget, '읽는 중…', async () => {
+    const r = await (await DS()).scanNow();
+    U.toast(r.found ? `문서에서 바뀐 것 ${r.found}건을 찾았어요.` : '문서에서 바뀐 것이 없어요.');
+  }));
   return un;
 }
 
@@ -305,7 +411,7 @@ function mountHolidays(el) {
 /* ======================= 수정 이력 ======================= */
 function mountAudit(el) {
   let items = [], last = null, more = false, filter = 'all', loading = false;
-  const FILTERS = [['all', '전체'], ['events', '일정'], ['staff', '교직원'], ['rooms', '특별실'], ['tt', '시간표'], ['settings', '설정']];
+  const FILTERS = [['all', '전체'], ['events', '일정'], ['staff', '교직원'], ['rooms', '특별실'], ['tt', '시간표'], ['docs', '문서'], ['settings', '설정']];
   el.innerHTML = `
   <section class="admin-narrow" aria-labelledby="audT">
     <div class="sec-head"><h2 id="audT">수정 이력</h2>
@@ -319,7 +425,7 @@ function mountAudit(el) {
     return k === 'pw' ? '비밀번호' : `${S.FIELD_LABEL[k] || k}: ${k === 'role' ? S.ROLE_LABEL[v.from] : f(v.from)} → ${k === 'role' ? S.ROLE_LABEL[v.to] : f(v.to)}`;
   }).join(' · ');
   function draw() {
-    const shown = filter === 'all' ? items : items.filter(a => filter === 'tt' ? a.col.startsWith('timetable') : a.col === filter);
+    const shown = filter === 'all' ? items : items.filter(a => filter === 'tt' ? a.col.startsWith('timetable') : filter === 'docs' ? (a.col === 'docChanges' || a.docId === 'docs') : a.col === filter);
     $('[data-list]', el).innerHTML = shown.map(a => `<li class="audit-item">
       <span class="badge badge-col">${esc(COL_LABEL[a.col] || a.col)}</span>
       <div><b>${esc(a.byName || '-')}</b> · ${esc(a.summary)}${a.date ? ` <span class="muted small">(${esc(a.date)})</span>` : ''}

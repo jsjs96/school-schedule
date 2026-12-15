@@ -1,0 +1,132 @@
+/* 구글 문서 연동 (앱 쪽)
+   - 일정을 저장·수정·삭제하면 그 날짜의 칸 내용을 만들어 앱스 스크립트(settings/docs.gasUrl)로 보내요.
+   - 결과는 일정의 docState(주간·월간 반영됨/실패)에 남겨요. 보내지 못해도 일정 저장은 그대로예요.
+   - 문서에서 바뀐 것(docChanges): 지켜보기, 반영 끝·무시 + 수정 이력 */
+const V = new URL(import.meta.url).searchParams.get('v') || '0';
+const [{ db, F, projectId, apiKey }, S, store] = await Promise.all([
+  import(`./firebase.js?v=${V}`), import(`./schema.js?v=${V}`), import(`./store.js?v=${V}`)
+]);
+
+const docsRef = () => F.doc(db, S.COL.settings, 'docs');
+const mapDocs = (snap) => snap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+export async function eventsOn(date) {
+  return mapDocs(await F.getDocs(F.query(F.collection(db, S.COL.events), F.where('date', '==', date))));
+}
+
+export async function docsSettings() {
+  const s = await F.getDoc(docsRef());
+  return s.exists() ? s.data() : S.defaultDocSettings();
+}
+
+/* 앱스 스크립트가 기억해 둘 설정 (문서 ID, 학년도, Firestore에 쓸 값) */
+export function configFor(d) {
+  return { year: store.settingsOrDefault().year, weeklyDocIds: d.weeklyDocIds || {}, monthlyDocId: d.monthlyDocId || '', projectId, apiKey };
+}
+
+/* 앱스 스크립트 부르기. 본문을 글자로 보내서 브라우저의 사전 확인(CORS) 없이 가요. */
+export async function callGas(url, body, ms = 90000) {
+  if (!url) throw new Error('앱스 스크립트 주소가 없어요. 관리자 › 문서 연동에서 넣어 주세요.');
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), ms);
+  let res;
+  try { res = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal: ctl.signal, redirect: 'follow' }); }
+  catch (e) { throw new Error(e.name === 'AbortError' ? '앱스 스크립트가 너무 오래 걸려요. 잠시 뒤 다시 해 주세요.' : '앱스 스크립트에 연결하지 못했어요. 주소와 배포(액세스: 모든 사용자)를 확인해 주세요.'); }
+  finally { clearTimeout(t); }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* 아래에서 */ }
+  if (!data) throw new Error('앱스 스크립트의 답을 읽지 못했어요. 웹 앱으로 배포했는지 확인해 주세요.');
+  if (!data.ok) throw new Error(`앱스 스크립트 오류: ${data.error || '알 수 없음'}`);
+  return data;
+}
+
+/* 날짜들의 칸을 다시 써요. clean: 문서에서 사람이 넣은 줄까지 정리 (반영을 끝낸 뒤) → { skipped } | { results } */
+export async function syncDates(dates, { clean = false } = {}) {
+  const list = [...new Set(dates)].filter(S.isValidYmd).sort();
+  if (!list.length) return { skipped: true };
+  const d = await docsSettings();
+  if (!d.gasUrl) return { skipped: true };
+  const st = store.settingsOrDefault(), rooms = store.state.rooms;
+  const byDate = {};
+  for (const date of list) byDate[date] = await eventsOn(date);
+  const days = list.map(date => { const l = S.docDayLines(byDate[date], st, rooms); return { date, weekly: { on: true, ...l.weekly }, monthly: { on: true, ...l.monthly } }; });
+  let results = {}, error = '';
+  try { results = (await callGas(d.gasUrl, { action: 'write', clean, config: configFor(d), days })).results || {}; }
+  catch (e) { error = e.message; }
+  // 일정마다 반영 상태
+  const batch = F.writeBatch(db);
+  let n = 0;
+  for (const date of list) for (const ev of byDate[date]) {
+    if (ev.kind === 'holiday' || !(ev.docSync?.weekly || ev.docSync?.monthly)) continue;
+    const r = results[date] || {};
+    const next = { weekly: error ? (ev.docSync.weekly ? 'error' : null) : S.docStateFrom(r.weekly, ev.docSync.weekly), monthly: error ? (ev.docSync.monthly ? 'error' : null) : S.docStateFrom(r.monthly, ev.docSync.monthly) };
+    if (ev.docState?.weekly === next.weekly && ev.docState?.monthly === next.monthly) continue;
+    batch.update(F.doc(db, S.COL.events, ev.id), { docState: { ...next, at: F.serverTimestamp(), error: error || r.error || null } });
+    n++;
+  }
+  const label = list.length === 1 ? S.docDateLabel(list[0]) : `${S.docDateLabel(list[0])} 외 ${list.length - 1}일`;
+  batch.set(docsRef(), { lastSync: { at: F.serverTimestamp(), label, ok: !error, error: error || null } }, { merge: true });
+  await batch.commit().catch(e => console.error(e));
+  if (error) throw new Error(error);
+  return { results, updated: n };
+}
+
+/* 한 달 다시 보내기 (관리자). ym: '2027-03' */
+export async function resyncMonth(ym) {
+  const from = `${ym}-01`, to = S.addDays(S.addDays(from, 32).slice(0, 8) + '01', -1);
+  const snap = await F.getDocs(F.query(F.collection(db, S.COL.events), F.where('date', '>=', from), F.where('date', '<=', to)));
+  const withEv = new Set(mapDocs(snap).map(e => e.date));
+  const dates = [];
+  for (let x = from; x <= to; x = S.addDays(x, 1)) { const w = S.weekday(x); if ((w !== 0 && w !== 6) || withEv.has(x)) dates.push(x); }
+  return syncDates(dates);
+}
+
+export async function ping(url) { const d = await docsSettings(); return callGas(url, { action: 'ping', config: configFor(d) }); }
+export async function scanNow() { const d = await docsSettings(); return callGas(d.gasUrl, { action: 'scan', config: configFor(d) }); }
+
+/* 문서 검사 → issues. 결과를 settings/docs.lastCheck에 남겨요 */
+export async function checkDocs() {
+  const d = await docsSettings();
+  const r = await callGas(d.gasUrl, { action: 'check', config: configFor(d) }, 300000);
+  const issues = (r.issues || []).slice(0, 200);
+  await F.setDoc(docsRef(), { lastCheck: { at: F.serverTimestamp(), issues } }, { merge: true });
+  return issues;
+}
+
+/* 문서 연동 설정 저장 (관리자) + 수정 이력 */
+export async function saveDocsSettings(input, user) {
+  const before = await docsSettings();
+  const pick = (o) => ({ gasUrl: o.gasUrl || '', monthlyDocId: o.monthlyDocId || '', weeklyDocIds: o.weeklyDocIds || {} });
+  const b = pick(before), a = pick(input);
+  if (JSON.stringify(b) === JSON.stringify(a)) return false;
+  const batch = F.writeBatch(db);
+  batch.set(docsRef(), { ...a, lastSync: before.lastSync || null, lastCheck: before.lastCheck || null, updatedAt: F.serverTimestamp(), updatedBy: user.id });
+  const changes = S.diffFields(b, a);
+  const names = { gasUrl: '앱스 스크립트 주소', monthlyDocId: '월간계획 문서', weeklyDocIds: '주간계획 문서' };
+  batch.set(F.doc(F.collection(db, S.COL.audit)), {
+    ...S.auditEntry({ user, action: 'update', col: S.COL.settings, docId: 'docs', label: '문서 연동', before: b, after: a }),
+    summary: `문서 연동 설정 수정 (${Object.keys(changes).map(k => names[k]).join('·')})`, at: F.serverTimestamp()
+  });
+  await batch.commit();
+  return true;
+}
+
+/* 문서에서 바뀐 것: 아직 처리 안 한 것 지켜보기 */
+export function watchChanges(cb) {
+  return F.onSnapshot(F.query(F.collection(db, S.COL.docChanges), F.where('status', '==', 'new')),
+    (snap) => cb(mapDocs(snap).sort((a, b) => a.date.localeCompare(b.date))), (e) => { console.error(e); cb([]); });
+}
+
+/* 반영 끝(applied)·무시(ignored) + 수정 이력 ("문서에서 가져옴") */
+export async function resolveChange(ch, status, user) {
+  const where = `${S.docDateLabel(ch.date)} ${S.DOC_FIELD_LABEL[`${ch.docKind}.${ch.field}`] || ''}`;
+  const batch = F.writeBatch(db);
+  batch.update(F.doc(db, S.COL.docChanges, ch.id), { status, resolvedBy: user.id, resolvedByName: user.name, resolvedAt: F.serverTimestamp() });
+  batch.set(F.doc(F.collection(db, S.COL.audit)), {
+    ...S.auditEntry({ user, action: 'update', col: S.COL.docChanges, docId: ch.id, label: where, date: ch.date }),
+    summary: status === 'applied' ? `문서에서 가져옴 · ${where}` : `문서 변경 무시 · ${where}`, at: F.serverTimestamp()
+  });
+  await batch.commit();
+  // 반영을 끝냈으면 그 칸을 앱 내용으로 정리해요 (사람이 넣은 줄이 두 번 들어가지 않게)
+  if (status === 'applied') syncDates([ch.date], { clean: true }).catch(e => console.error(e));
+}

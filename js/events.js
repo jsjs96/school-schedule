@@ -9,6 +9,11 @@ const bookingRef = (eventId) => F.doc(db, S.COL.bookings, S.bookingIdForEvent(ev
 const auditRef = () => F.doc(F.collection(db, S.COL.audit));
 const strip = (o) => { const { id, ...rest } = o || {}; return rest; };
 
+/* 문서 연동: 저장한 뒤 그 날짜 칸을 다시 써요. 기다리지 않아요 (실패해도 일정은 저장돼 있어요) */
+export function syncLater(dates) {
+  import(`./docsync.js?v=${V}`).then(m => m.syncDates(dates)).catch(e => console.error(e));
+}
+
 function stampAudit(batch, user, action, docId, label, before, after) {
   batch.set(auditRef(), { ...S.auditEntry({ user, action, col: S.COL.events, docId, label, before, after }), at: F.serverTimestamp() });
 }
@@ -52,6 +57,7 @@ export async function createEvents(input, dates, ctx, user) {
     ids.push(ref.id);
   }
   await batch.commit();
+  syncLater(dates);
   return ids;
 }
 
@@ -71,11 +77,12 @@ export async function updateEvent(id, input, ctx, user) {
   batch.update(evRef(id), {
     ...ev, updatedBy: user.id, updatedByName: user.name, updatedAt: F.serverTimestamp(),
     lastChange: { text: tail, byName: user.name, at: F.serverTimestamp() },
-    docState: null                                               // 문서에 다시 써야 해요 (8단계)
+    docState: null                                               // 문서에 다시 써야 해요
   });
   putBooking(batch, id, ev, ctx, user, false);
   batch.set(auditRef(), { ...entry, at: F.serverTimestamp() });
   await batch.commit();
+  syncLater([before.date, ev.date]);
   return true;
 }
 
@@ -97,6 +104,7 @@ export async function deleteEvent(id, user, { group = false } = {}) {
     stampAudit(batch, user, 'delete', e.id, e.title, strip(e), null);
   }
   await batch.commit();
+  syncLater(targets.map(e => e.date));
   return targets.length;
 }
 

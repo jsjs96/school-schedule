@@ -17,7 +17,7 @@ const ROUTES = [
   { id: 'timetable', label: '시간표 대조', side: true, load: async () => (await import(`./timetable.js?v=${V}`)).mount },
   { id: 'mysubject', label: '내 과목 시간표', side: true, sub: true, load: async () => (await import(`./mysubject.js?v=${V}`)).mount },
   { id: 'rooms', label: '특별실 활용', side: true, load: async () => (await import(`./rooms.js?v=${V}`)).mount },
-  { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', step: 8, desc: '주간계획 문서에 들어갈 내용 보기' },
+  { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', load: async () => (await import(`./weekly.js?v=${V}`)).mount },
   { id: 'duty', label: '근무상황', side: true, tab: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },
   { id: 'mine', label: '내가 등록한 일정', side: true, load: async () => (await import(`./lists.js?v=${V}`)).mountMine },
   { id: 'admin', label: '관리자', side: true, admin: true, load: async () => (await import(`./admin.js?v=${V}`)).mount },
@@ -207,7 +207,9 @@ function drawNotice() {
   slot.innerHTML = [
     navigator.onLine ? '' : '<div class="msg msg-offline" role="status">인터넷 연결이 끊겼어요. 보던 일정은 그대로 볼 수 있고, 저장한 내용은 연결되면 올라가요.</div>',
     store.state.settingsMissing && S.can(A.getUser(), 'admin')
-      ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : ''
+      ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : '',
+    store.state.docChanges && S.can(A.getUser(), 'holiday.edit') && location.hash !== '#weekly'
+      ? `<div class="msg msg-notice" role="status">문서에서 바뀐 것 ${store.state.docChanges}건 · <a href="#weekly">확인하기</a></div>` : ''
   ].join('');
 }
 
@@ -340,13 +342,14 @@ if (!FB.configured) {
   root.innerHTML = `<main class="login"><div class="login-card"><div class="login-head"><h1>봉강초 교무일정</h1></div>
     <div class="msg msg-err">firebase-config.js에 설정값이 아직 없어요.</div></div></main>`;
 } else {
-  window.addEventListener('hashchange', () => route());
+  window.addEventListener('hashchange', () => { route(); drawNotice(); });
   window.addEventListener('online', drawNotice);
   window.addEventListener('offline', drawNotice);
   wide.addEventListener('change', () => { if (!location.hash) route(); });
   store.watchSettings();
   store.on((what) => {
     if (what === 'settings') { $$('[data-year]').forEach(el => { el.textContent = `${store.settingsOrDefault().year}학년도`; }); drawNotice(); }
+    if (what === 'docChanges') drawNotice();
     if (what === 'recent') drawRecent();
   });
   A.getUser() ? startSession() : renderLogin();

@@ -23,6 +23,7 @@
 | `settings` | `app`, `docs` | 학년도·교시·방학·과목 설정 / 구글 문서 연동 설정 |
 | `timetableBase` | `학년도_과목id` | 과목별 1·2학기 기초시간표와 목표 시수 |
 | `timetableWeeks` | `학년도_과목id` | 과목별 주별 변경(바뀐 것만) |
+| `docChanges` | `문서종류_칸_날짜` | 문서에서 사람이 고친 칸 (확인 후 반영) |
 | `auditLog` | 자동 | 수정 이력 (추가만 돼요) |
 
 처음 설계의 `periods` 컬렉션은 따로 만들지 않고 `settings/app.periods`에 넣었어요. 교시는 8개뿐이고 늘 설정과 함께 읽기 때문이에요.
@@ -71,7 +72,7 @@
   dutyStaffId: null, dutyStaffName: null,   // 근무상황 대상자
   holidayType: null,           // 휴일: '공휴일' | '재량휴업일'
   docSync: { weekly: true, monthly: false },   // 구글 문서 자동 입력 체크 (휴일은 둘 다 false)
-  docState: null,              // 8단계: { weekly: 'done'|'pending'|'error', monthly: …, at, error }
+  docState: null,              // { weekly: 'done'|'error'|null, monthly: …, at, error } · null = 반영 예정
   memo: '',                    // 근무상황은 "내용"(예: 교육청 회의)
   lastChange: { text: '날짜 변경 3/10 → 3/9', byName: '김교무', at },   // 마지막 수정 요약. 14일 동안 카드에 "변경" 띠로 보여요
   createdBy, createdByName, createdAt,     // 작성자는 바꿀 수 없어요 (규칙으로 막음)
@@ -131,13 +132,36 @@
 
 ```js
 {
-  gasUrl: '',                     // 8단계: 앱스 스크립트 웹앱 주소
+  gasUrl: '',                     // 앱스 스크립트 웹 앱 주소 (…/exec)
   monthlyDocId: '문서 ID',
   weeklyDocIds: { '3': '문서 ID', '4': '문서 ID', … },
-  lastSync: null,                 // { at, label: '6학년 진단평가' }
-  lastCheck: null                 // 문서 검사 결과 { at, issues: [...] }
+  lastSync: null,                 // 마지막으로 보낸 것 { at, label: '3/9(화)', ok, error }
+  lastCheck: null                 // 문서 검사 결과 { at, issues: [{ doc, tab, text }] }
 }
 ```
+
+- 일정을 저장·수정·삭제하면 그 날짜의 칸 내용을 모두 만들어 앱스 스크립트로 보내요(`js/docsync.js`). 앱스 스크립트(`gas/Code.gs`)가 날짜 글자로 칸을 찾아 다시 써요. `*` 공휴일 줄과 사람이 넣은 줄은 남겨요.
+- 문서 ID는 코드에 넣지 않고 관리자 › 문서 연동에서 넣어요.
+
+## docChanges/{문서종류_칸_날짜}
+
+앱스 스크립트가 30분마다 문서를 읽어, 앱이 쓴 내용과 다른 칸을 올려요(REST, 웹 API 키). 예: `weekly_act_2027-03-09`
+
+```js
+{
+  date: '2027-03-09',
+  docKind: 'weekly',              // 'weekly' | 'monthly'
+  field: 'act',                   // 주간: 'act'(주요 교육 활동) | 'duty'(근무상황) / 월간: 'event'(주요 행사) | 'owner'(담당)
+  appLines: ['…'],                // 앱이 마지막으로 쓴 줄
+  docLines: ['…'],                // 지금 문서의 줄
+  fromApp: true,                  // 앱이 쓴 적 있는 칸인지
+  status: 'new',                  // 'new' | 'applied'(반영 끝) | 'ignored'(무시)
+  foundAt, resolvedBy, resolvedByName, resolvedAt
+}
+```
+
+- 편집 권한자가 주간 교육활동 계획 화면에서 "일정으로 넣기"(입력 화면을 미리 채워 열어요)·"일정 열기"로 고친 뒤 "반영 끝" 또는 "무시"를 눌러요. 이력에는 "문서에서 가져옴"/"문서 변경 무시"로 남아요.
+- "반영 끝"을 누르면 그 칸을 앱 내용으로 다시 써서(사람이 넣은 줄 정리) 같은 줄이 두 번 생기지 않게 해요.
 
 ## timetableBase/{학년도_과목id}
 
@@ -192,7 +216,7 @@
 ## 보안 규칙 요약 (`firestore.rules`)
 
 Firebase Auth를 쓰지 않아서 규칙은 "누가" 쓰는지는 몰라요. 권한(본인 일정만 수정 등)은 앱 화면에서 지켜요. 규칙은 다음을 막아요.
-- 정해진 8개 컬렉션 밖의 읽기·쓰기
+- 정해진 9개 컬렉션 밖의 읽기·쓰기
 - 필수 항목이 빠지거나 형식이 틀린 쓰기 (날짜 형식, 권한 값, 비밀번호 4자리 등)
 - 일정의 작성자 바꾸기
 - 수정 이력 고치기·지우기, 이력 시각 꾸미기

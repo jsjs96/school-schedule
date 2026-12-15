@@ -74,6 +74,15 @@ test('수정 이력: 추가만, 서버 시각만', async () => {
   await assertFails(deleteDoc(ref));
 });
 
+test('문서에서 바뀐 것(docChanges): 모양 확인', async () => {
+  const ok = { date: '2027-03-09', docKind: 'weekly', field: 'act', appLines: [], docLines: ['방과후 설명회'], status: 'new' };
+  await assertSucceeds(setDoc(doc(db, 'docChanges/weekly_act_2027-03-09'), ok));
+  await assertSucceeds(updateDoc(doc(db, 'docChanges/weekly_act_2027-03-09'), { status: 'applied' }));
+  await assertFails(setDoc(doc(db, 'docChanges/x'), { ...ok, docKind: 'sheet' }));
+  await assertFails(setDoc(doc(db, 'docChanges/y'), { ...ok, status: 'done' }));
+  await assertFails(setDoc(doc(db, 'docChanges/z'), { ...ok, docLines: 'a' }));
+});
+
 test('정해지지 않은 컬렉션은 막힘', async () => {
   await assertFails(setDoc(doc(db, 'random/x'), { a: 1 }));
   await assertFails(getDoc(doc(db, 'random/x')));

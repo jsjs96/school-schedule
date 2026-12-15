@@ -77,6 +77,16 @@ service cloud.firestore {
       allow delete: if true;
     }
 
+    // 문서에서 바뀐 것 (앱스 스크립트가 REST로 올리고, 앱에서 반영·무시를 눌러요)
+    match /docChanges/{id} {
+      allow read: if true;
+      allow create, update: if isYmd(d().date) && d().docKind in ['weekly', 'monthly']
+        && d().field in ['act', 'duty', 'event', 'owner']
+        && d().status in ['new', 'applied', 'ignored']
+        && d().appLines is list && d().docLines is list;
+      allow delete: if true;
+    }
+
     // 수정 이력: 추가만 돼요
     match /auditLog/{id} {
       allow read: if true;

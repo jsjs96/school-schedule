@@ -14,8 +14,8 @@ export function openEventForm(opts = {}) {
   return new Promise((resolve) => {
     const user = A.getUser();
     const settings = store.settingsOrDefault();
-    const ev = opts.event || null;
-    const editing = !!ev;
+    const ev = opts.event || opts.draft || null;      // draft: 문서에서 가져온 줄로 미리 채운 새 일정
+    const editing = !!opts.event;
     const canHoliday = S.can(user, 'holiday.edit');
     const kind0 = ev?.kind || opts.kind || 'event';
     const periods = settings.periods || [];
@@ -162,7 +162,7 @@ export function openEventForm(opts = {}) {
           <label class="check"><input type="checkbox" name="docWeekly" ${ev ? (ev.docSync?.weekly ? 'checked' : '') : 'checked'}> <span data-doc-weekly>주간계획</span></label>
           <label class="check" data-show="event"><input type="checkbox" name="docMonthly" ${ev?.docSync?.monthly ? 'checked' : ''}> <span data-doc-monthly>월간계획</span></label>
           <p class="preview" data-preview></p>
-          <p class="hint">문서 연동은 8단계에서 켜져요. 지금은 체크한 내용만 저장돼요.</p>
+          <p class="hint">저장하면 문서의 그 날짜 칸에 써요. 결과는 일정 카드에서 볼 수 있어요.</p>
         </section>
 
         <div class="msg msg-err" data-err role="alert" hidden></div>

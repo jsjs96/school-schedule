@@ -27,3 +27,7 @@ if (configured) {
     catch (e) { db = fs.getFirestore(app); }
   }
 }
+
+/* 앱스 스크립트가 docChanges를 Firestore에 쓸 때 쓰는 값 (공개돼도 괜찮은 값이에요) */
+export const projectId = firebaseConfig.projectId;
+export const apiKey = firebaseConfig.apiKey;

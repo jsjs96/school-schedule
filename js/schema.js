@@ -11,6 +11,7 @@ export const COL = {
   settings: 'settings',           // settings/app, settings/docs
   ttBase: 'timetableBase',        // 과목별 기초시간표 (문서 id: 학년도_과목id)
   ttWeeks: 'timetableWeeks',      // 과목별 주별 변경 (문서 id: 학년도_과목id)
+  docChanges: 'docChanges',       // 문서에서 바뀐 것 (앱스 스크립트가 올려요, 문서 id: 종류_칸_날짜)
   audit: 'auditLog'               // 수정 이력 (추가만, 고치거나 지우지 않음)
 };
 

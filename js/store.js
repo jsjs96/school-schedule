@@ -9,7 +9,8 @@ export const state = {
   settingsMissing: false,
   rooms: [],               // 순서대로, 숨긴 것 포함 (active로 구분)
   staff: [],               // active인 교직원만, 비밀번호 없음
-  recent: []               // 최근 수정 이력 (일정만, 최신순)
+  recent: [],              // 최근 수정 이력 (일정만, 최신순)
+  docChanges: 0            // 문서에서 바뀐 것 (아직 처리 안 한 것) 개수
 };
 
 const fns = new Set();
@@ -50,6 +51,10 @@ export function start() {
   unsubs.push(F.onSnapshot(F.query(F.collection(db, S.COL.audit), F.orderBy('at', 'desc'), F.limit(15)), (snap) => {
     state.recent = mapDocs(snap).filter(a => a.col === S.COL.events);
     emit('recent');
+  }, () => {}));
+  unsubs.push(F.onSnapshot(F.query(F.collection(db, S.COL.docChanges), F.where('status', '==', 'new')), (snap) => {
+    state.docChanges = snap.size;
+    emit('docChanges');
   }, () => {}));
 }
 
