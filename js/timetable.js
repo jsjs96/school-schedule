@@ -99,7 +99,7 @@ export function mount(el) {
 
     const grid = $('[data-grid]', el);
     if (!tt.ready || events === null) { grid.innerHTML = '<p class="muted pad">불러오는 중이에요…</p>'; return; }
-    const w = S.ttWeek({ settings: st, subjects: subs, bases: tt.bases, weeks: tt.weeks, events, bookings, rooms: store.state.rooms, week });
+    const w = S.ttWeek({ settings: st, subjects: subs, bases: tt.bases, weeks: tt.weeks, limits: tt.limits, events, bookings, rooms: store.state.rooms, week });
     const inG = (gs) => !g || gs.includes(g);
     const lunch = S.lunchAfter(st);
     const today = U.todayYmd();

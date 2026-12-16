@@ -1,7 +1,7 @@
 /* 시간표 대조 › 내 과목 시간표 (목업 MySubject.dc.html, 교과 선생님용)
    - 과목은 여러 개를 함께 골라 한 화면에서 고치고 한 번에 저장할 수 있어요 (위 과목 단추)
    - 주별 입력: 바뀐 것만 입력(흐린 글씨 = 기초시간표), 휴업 체크, 메모 → 오른쪽 "실제 수업(자동)"이 바로 바뀌어요
-   - 기초시간표: 1·2학기 기초시간표와 학년별 목표 시수
+   - 기초시간표: 1·2학기 기초시간표와 학년별 목표 시수 · 기간(몇 주부터 몇 주까지) · 목표 채우면 멈추기
    - 고치기는 그 과목 담당 선생님과 관리자만 (can 'timetable.edit'). 다른 사람은 보기만 해요.
    - 오른쪽: 시수 현황 (목표, 오늘까지, 학년말 예상, 남은, 상태) */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
@@ -18,7 +18,7 @@ export function mount(el) {
   let st = store.settingsOrDefault();
   let tt = { bases: {}, weeks: {}, ready: false }, events = null, bookings = [], yearEvents = null;
   let unT = null, unE = null, unB = null, yearKey = null, weekKey = null;
-  let drafts = {};          // 과목id → 고치는 중인 내용: 주별 { cells, closed, memo } / 기초 { sem1, sem2, targets, roomId }
+  let drafts = {};          // 과목id → 고치는 중인 내용: 주별 { cells, closed, memo } / 기초 { sem1, sem2, targets, roomId, spans, stops }
   let draftsKey = '';       // 무엇을 고치는 중인지 (탭·주). 바뀌면 drafts를 비워요
   if (!TD.mem.week) TD.mem.week = TT.thisWeek(st);
 
@@ -65,7 +65,7 @@ export function mount(el) {
     if (yearKey !== st.year) {
       yearKey = st.year; unT?.(); tt = { bases: {}, weeks: {}, ready: false }; yearEvents = null;
       unT = TD.watchYear(st.year, (x) => { tt = x; draw(); });
-      TD.loadYearEvents(st).then(l => { yearEvents = l; drawSide(); }).catch(() => { yearEvents = []; drawSide(); });
+      TD.loadYearEvents(st).then(l => { yearEvents = l; draw(); }).catch(() => { yearEvents = []; draw(); });
     }
     const mon = S.weekMonday(TD.mem.week, st), fri = S.addDays(mon, 4);
     if (weekKey !== mon) {
@@ -78,7 +78,8 @@ export function mount(el) {
 
   const isWeek = () => TD.mem.tab === 'week';
   const savedWeek = (sid) => tt.weeks[sid]?.weeks?.[String(TD.mem.week)] || { cells: {}, closed: [], memo: '' };
-  const savedBase = (sid) => { const b = tt.bases[sid]; return { sem1: { ...(b?.sem1 || {}) }, sem2: { ...(b?.sem2 || {}) }, targets: { ...(b?.targets || {}) }, roomId: b?.roomId || '' }; };
+  const savedBase = (sid) => { const b = tt.bases[sid]; return { sem1: { ...(b?.sem1 || {}) }, sem2: { ...(b?.sem2 || {}) }, targets: { ...(b?.targets || {}) }, roomId: b?.roomId || '',
+    spans: Object.fromEntries(Object.entries(b?.spans || {}).map(([g, s]) => [g, { ...s }])), stops: { ...(b?.stops || {}) } }; };
   const semOfWeek = () => S.ttSemester(S.weekMonday(TD.mem.week, st), st);
   const keyNow = () => `${TD.mem.tab}|${isWeek() ? TD.mem.week : ''}`;
   const baseOf = (sid) => (tt.bases[sid] || {})[semOfWeek()] || {};
@@ -102,7 +103,15 @@ export function mount(el) {
   function normBase(b) {
     const cl = (o) => Object.fromEntries(Object.entries(o || {}).map(([k, v]) => [k, String(v ?? '').trim()]).filter(([, v]) => v).sort(([a], [b]) => a.localeCompare(b)));
     const tg = Object.fromEntries(Object.entries(b.targets || {}).map(([k, v]) => [k, v === '' || v == null ? null : Number(v)]).filter(([, v]) => Number.isInteger(v) && v >= 0).sort());
-    return { sem1: cl(b.sem1), sem2: cl(b.sem2), targets: tg, roomId: b.roomId || '' };
+    const last = S.lastWeekNo(st), wk = (v) => { const n = Math.floor(+v); return v !== '' && v != null && n >= 1 && n <= last ? n : null; };
+    const spans = {};
+    for (const g of Object.keys(b.spans || {}).sort()) {
+      let from = wk(b.spans[g]?.from), to = wk(b.spans[g]?.to);
+      if (from && to && from > to) [from, to] = [to, from];
+      if (from || to) spans[g] = { from, to };
+    }
+    const stops = Object.fromEntries(Object.keys(b.stops || {}).sort().filter(g => b.stops[g]).map(g => [g, true]));
+    return { sem1: cl(b.sem1), sem2: cl(b.sem2), targets: tg, roomId: b.roomId || '', spans, stops };
   }
 
   /* ---------- 그리기 ---------- */
@@ -134,7 +143,7 @@ export function mount(el) {
     panel.innerHTML = `<div class="ms-body"><div class="ms-main" data-main></div>
       <aside class="ms-side card" aria-labelledby="hrT"><div class="ms-side-head"><h2 id="hrT">시수 현황</h2><span class="muted small" data-asof></span></div><div data-hours></div>
       <span class="hint">오늘까지 = 오늘까지 들어간 시간 · 학년말 예상 = 2월까지 전부 · 목표 시수는 기초시간표 탭에서 넣어요</span></aside></div>`;
-    if (isWeek()) drawWeek(); else drawBase();
+    if (isWeek()) drawWeek(); else { drawBase(); drawEnds(); }
     drawSide();
     if (focus) $(focus, el)?.focus();
     markDirty();
@@ -149,7 +158,14 @@ export function mount(el) {
   };
 
   const preview = () => sel().map(s => ({ subjectId: s.id, entry: S.cleanTtWeekEntry(draftOf(s.id), baseOf(s.id)) || {} }));
-  const calcWeek = () => S.ttWeek({ settings: st, subjects: subs(), bases: tt.bases, weeks: tt.weeks, events, bookings, rooms: store.state.rooms, week: TD.mem.week, override: preview() });
+  /* 목표 채움 자리: 저장 전 이번 주 입력까지 넣어서 다시 계산해요 (일 년 일정을 읽기 전에는 저장된 것으로) */
+  function limitsNow(ov) {
+    if (yearEvents === null) return tt.limits || {};
+    const weeks = { ...tt.weeks };
+    for (const o of ov) weeks[o.subjectId] = { ...(weeks[o.subjectId] || {}), weeks: { ...(weeks[o.subjectId]?.weeks || {}), [String(TD.mem.week)]: o.entry } };
+    return S.ttLimits({ settings: st, subjects: subs(), bases: tt.bases, weeks, events: yearEvents });
+  }
+  const calcWeek = () => { const ov = preview(); return S.ttWeek({ settings: st, subjects: subs(), bases: tt.bases, weeks: tt.weeks, limits: limitsNow(ov), events, bookings, rooms: store.state.rooms, week: TD.mem.week, override: ov }); };
   const ex = () => sel()[0].name;
   const errBox = (sid, errs) => `<div class="msg msg-err" data-cell-err="${esc(sid)}" ${errs.length ? '' : 'hidden'}>${errs.map(esc).join('<br>')}</div>`;
 
@@ -258,11 +274,40 @@ export function mount(el) {
               ${store.state.rooms.filter(r => r.active || r.id === d.roomId).map(r => `<option value="${esc(r.id)}" ${r.id === d.roomId ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}
             </select><span>에서 해요</span></label>
           <span class="hint">특별실을 고르면 이 과목 수업이 특별실 활용에 들어가요(겹치면 빨간 테두리). 몇 시간만 다르면 칸에 <b>3${esc(sub.name)}@강당</b>처럼 쓰고, <b>@교실</b>은 교실이에요.</span>
-          <h2>${multi ? esc(sub.name) + ' ' : ''}학년별 목표 시수 <small class="muted">(1년)</small></h2>
-          <div class="targets">${S.GRADES.map(g => `<label class="tg"><span>${g}학년</span><input class="input" type="number" inputmode="numeric" min="0" max="999" data-target="${esc(sub.id)}|${g}" value="${esc(d.targets[g] ?? '')}" ${ro ? 'disabled' : ''}></label>`).join('')}</div>
-          <span class="hint">이 과목을 배우지 않는 학년은 비워 두세요.</span>
+          <h2>${multi ? esc(sub.name) + ' ' : ''}학년별 목표 시수·기간 <small class="muted">(1년)</small></h2>
+          <div class="gplan">${S.GRADES.map(g => gradeRow(sub, d, g, ro)).join('')}</div>
+          <span class="hint">이 과목을 배우지 않는 학년은 목표를 비워 두세요. <b>기간</b>을 정하면 기초시간표가 그 주들에만 깔려요(주별 입력에 직접 쓴 칸은 기간 밖이어도 들어가요). <b>목표 채우면 멈춤</b>을 켜면 목표 시간을 다 한 다음 수업부터 빠져요 — 행사로 빠진 시간·휴업은 세지 않아서 끝나는 날이 그만큼 뒤로 밀려요.</span>
         </section></div>`;
       }).join('')}`;
+  }
+
+  /* 기초시간표 탭 학년 한 줄: 목표 · 기간(시작 주 ~ 끝 주) · 목표 채우면 멈춤 · 끝나는 때 */
+  const weekOpts = (sel, none) => `<option value="">${none}</option>` + S.range(1, S.lastWeekNo(st)).map(n => { const mon = S.weekMonday(n, st); return `<option value="${n}" ${+sel === n ? 'selected' : ''}>${S.monthWeekLabel(mon)} (${md(mon)})</option>`; }).join('');
+  function gradeRow(sub, d, g, ro) {
+    const id = `${esc(sub.id)}|${g}`, sp = d.spans?.[g] || {}, dis = ro ? 'disabled' : '';
+    return `<div class="gp-row"><span class="gp-g">${g}학년</span>
+      <label class="gp-f"><span>목표</span><input class="input gp-t" type="number" inputmode="numeric" min="0" max="999" data-target="${id}" value="${esc(d.targets[g] ?? '')}" aria-label="${esc(sub.name)} ${g}학년 목표 시수" ${dis}><span>시간</span></label>
+      <span class="gp-f gp-span"><span>기간</span><select class="input" data-span="${id}|from" aria-label="${esc(sub.name)} ${g}학년 시작 주" ${dis}>${weekOpts(sp.from, '처음부터')}</select><span>~</span><select class="input" data-span="${id}|to" aria-label="${esc(sub.name)} ${g}학년 끝 주" ${dis}>${weekOpts(sp.to, '끝까지')}</select></span>
+      <label class="gp-f gp-stop"><input type="checkbox" data-stop="${id}" ${d.stops?.[g] ? 'checked' : ''} ${dis}><span>목표 채우면 멈춤</span></label>
+      <span class="gp-end muted small" data-end="${id}"></span></div>`;
+  }
+  /* 끝나는 때: 저장 전 입력으로 계산 ("3/2~5/14 · 10시간") */
+  function drawEnds() {
+    if (TD.mem.tab !== 'base') return;
+    for (const sub of sel()) {
+      const d = draftOf(sub.id);
+      const h = yearEvents === null ? null : S.ttHours({ settings: st, subject: sub, base: normBase(d), weekDoc: tt.weeks[sub.id], events: yearEvents, today: U.todayYmd() });
+      for (const g of S.GRADES) {
+        const box = $(`[data-end="${CSS.escape(sub.id)}|${g}"]`, el);
+        if (!box) continue;
+        const r = h?.[g];
+        const stopOn = !!d.stops?.[g];
+        const warn = stopOn && !Number.isInteger(d.targets[g]) ? '목표 시수를 넣어야 멈춰요' : '';
+        box.textContent = h === null ? '계산하는 중…'
+          : !r || !r.total ? (warn || '수업 없음')
+          : `${md(r.first)}~${md(r.last)} · ${r.total}시간${warn ? ' · ' + warn : stopOn && r.target != null && r.total < r.target ? ' · 학년말까지 목표를 못 채워요' : ''}`;
+      }
+    }
   }
 
   function drawSide() {
@@ -274,7 +319,7 @@ export function mount(el) {
     if (!chosen.length || !tt.ready || yearEvents === null) { box.innerHTML = '<p class="muted small">계산하는 중이에요…</p>'; return; }
     const rows = chosen.flatMap(sub => Object.entries(S.ttHours({ settings: st, subject: sub, base: tt.bases[sub.id], weekDoc: tt.weeks[sub.id], events: yearEvents, today })).map(([g, x]) => [g, x, sub]));
     box.innerHTML = rows.length ? `<table class="hours-tbl"><thead><tr><th scope="col">학년·과목</th><th scope="col">목표</th><th scope="col">오늘까지</th><th scope="col">학년말 예상</th><th scope="col">남은</th><th scope="col">상태</th></tr></thead>
-      <tbody>${rows.map(([g, x, sub]) => `<tr><th scope="row">${g}${esc(sub.name)}</th><td>${x.target ?? '-'}</td><td>${x.done}</td><td>${x.total}</td><td>${x.left ?? '-'}</td><td><span class="st st-${x.status}">${S.TT_STATUS_LABEL[x.status]}</span></td></tr>`).join('')}</tbody></table>`
+      <tbody>${rows.map(([g, x, sub]) => `<tr><th scope="row">${g}${esc(sub.name)}${x.stop ? '<small class="hr-stop">목표에서 멈춤</small>' : ''}${x.last && (x.stop || tt.bases[sub.id]?.spans?.[g]) ? `<small class="muted">${md(x.first)}~${md(x.last)}</small>` : ''}</th><td>${x.target ?? '-'}</td><td>${x.done}</td><td>${x.total}</td><td>${x.left ?? '-'}</td><td><span class="st st-${x.status}">${S.TT_STATUS_LABEL[x.status]}</span></td></tr>`).join('')}</tbody></table>`
       : '<p class="muted small">기초시간표를 넣으면 계산해요.</p>';
   }
 
@@ -323,9 +368,9 @@ export function mount(el) {
       t.classList.toggle('chg', !!t.value.trim());
       showErrs();
       if (isWeek()) drawOut();
-      else { const sub = byId(sid), c = $(`[data-count="${CSS.escape(sid)}"]`, el); if (sub && c) c.textContent = countText(sub); }
+      else { const sub = byId(sid), c = $(`[data-count="${CSS.escape(sid)}"]`, el); if (sub && c) c.textContent = countText(sub); drawEnds(); }
     } else if (t.dataset.memo !== undefined) draftOf(t.dataset.memo).memo = t.value;
-    else if (t.dataset.target) { const [sid, g] = t.dataset.target.split('|'); draftOf(sid).targets[g] = t.value === '' ? '' : Math.max(0, Math.floor(+t.value)); }
+    else if (t.dataset.target) { const [sid, g] = t.dataset.target.split('|'); draftOf(sid).targets[g] = t.value === '' ? '' : Math.max(0, Math.floor(+t.value)); drawEnds(); }
     markDirty();
   });
   el.addEventListener('change', (e) => {
@@ -336,6 +381,17 @@ export function mount(el) {
       drawOut(); markDirty();
     }
     if (t.dataset.room !== undefined) { draftOf(t.dataset.room).roomId = t.value; markDirty(); }
+    if (t.dataset.span !== undefined) {
+      const [sid, g, end] = t.dataset.span.split('|'), d = draftOf(sid);
+      d.spans = d.spans || {}; d.spans[g] = { ...(d.spans[g] || {}), [end]: t.value === '' ? null : +t.value };
+      drawEnds(); markDirty();
+    }
+    if (t.dataset.stop !== undefined) {
+      const [sid, g] = t.dataset.stop.split('|'), d = draftOf(sid);
+      d.stops = { ...(d.stops || {}) };
+      if (t.checked) d.stops[g] = true; else delete d.stops[g];
+      drawEnds(); markDirty();
+    }
   });
   /* 저장하지 않은 입력이 있으면 물어보고 넘어가요. only: 그 과목들만 확인 (과목을 빼는 경우) */
   async function leave(go, only = null) {
@@ -372,8 +428,8 @@ export function mount(el) {
     const tab = t.closest('[data-tab]');
     if (tab && tab.dataset.tab !== TD.mem.tab) { leave(() => { TD.mem.tab = tab.dataset.tab; watch(); }); return; }
     const sm = t.closest('[data-sem]');
-    if (sm) { TD.mem.sem = sm.dataset.sem; drawBase(); showErrs(); return; }
-    if (t.closest('[data-copy]')) { editable().forEach(s => { const d = draftOf(s.id); d.sem2 = { ...d.sem1 }; }); drawBase(); markDirty(); U.toast('1학기 기초시간표를 가져왔어요. 저장을 눌러야 들어가요.'); return; }
+    if (sm) { TD.mem.sem = sm.dataset.sem; drawBase(); drawEnds(); showErrs(); return; }
+    if (t.closest('[data-copy]')) { editable().forEach(s => { const d = draftOf(s.id); d.sem2 = { ...d.sem1 }; }); drawBase(); drawEnds(); markDirty(); U.toast('1학기 기초시간표를 가져왔어요. 저장을 눌러야 들어가요.'); return; }
     const mk = t.closest('[data-mk]');
     if (mk) {
       const [sid, k, text] = mk.dataset.mk.split('|');

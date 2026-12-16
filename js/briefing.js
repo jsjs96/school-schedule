@@ -42,7 +42,7 @@ export function mount(el) {
     if (!tt?.ready || !events || !bookings) return null;
     const n = S.weekNo(today, st);
     if (n < 1 || n > S.lastWeekNo(st) || S.weekMonday(n, st) !== mon) return null;
-    return { n, w: S.ttWeek({ settings: st, subjects: TT.subjectsWithNames(st), bases: tt.bases, weeks: tt.weeks, events, bookings, rooms: store.state.rooms, week: n }) };
+    return { n, w: S.ttWeek({ settings: st, subjects: TT.subjectsWithNames(st), bases: tt.bases, weeks: tt.weeks, limits: tt.limits, events, bookings, rooms: store.state.rooms, week: n }) };
   }
 
   function draw() {

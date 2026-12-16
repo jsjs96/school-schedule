@@ -38,7 +38,7 @@ export function mount(el) {
     let lessons = [];
     if (st.firstMonday && week >= 1 && week <= S.lastWeekNo(st)) {
       const subjects = (st.subjects || []).map(x => ({ ...x, teacherName: x.teacherId ? store.staffName(x.teacherId) : '' }));
-      lessons = S.ttWeekLessons({ settings: st, subjects, bases: tt.bases, weeks: tt.weeks, events: weekEvents, rooms: store.state.rooms, week }).lessons;
+      lessons = S.ttWeekLessons({ settings: st, subjects, bases: tt.bases, weeks: tt.weeks, limits: tt.limits, events: weekEvents, rooms: store.state.rooms, week }).lessons;
     }
     bookings = [...raw, ...S.lessonBookings(lessons)];
     draw();

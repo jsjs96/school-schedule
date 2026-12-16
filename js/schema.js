@@ -330,7 +330,7 @@ export function diffFields(before = {}, after = {}) {
 }
 
 export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', target: '대상', owner: '담당자', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
-  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소' };
+  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소', spans: '기간', stops: '목표 채우면 멈춤' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
 export function auditSummary(action, label, changes = {}) {
@@ -600,6 +600,9 @@ export function bookingOwner(b) {
 
 /* ---------- 시간표 대조 (7단계) ----------
    - 기초시간표(timetableBase): 과목마다 sem1·sem2 = { '요일-교시': '3과학' }, targets = { '3': 102 }
+       spans = { '3': { from: 주 번호, to: 주 번호 } } (선택) — 그 학년은 기초시간표를 이 기간에만 깔아요
+       stops = { '3': true } (선택) — 그 학년은 목표 시수를 채우면 그 뒤 수업을 빼요 (행사로 빠진 시간·휴업은 세지 않아요)
+       주별 입력에 직접 쓴 칸은 기간 밖이어도 들어가요. 목표 채움은 직접 쓴 칸에도 똑같이 적용돼요.
    - 주별 입력(timetableWeeks): weeks['주 번호'] = { cells: { '요일-교시': '5과학' | 'x' }, closed: [요일], memo }
    - 칸 글자: '3과학' = 3학년 과학, '1,2체육' = 1·2학년 함께(시수는 학년마다 1), 'x' = 이번 주만 빼기, 학년만 써도 돼요('3') */
 
@@ -671,11 +674,43 @@ export function ttDayOff(date, settings, holidays = []) {
    subjects: [{ id, name, teacherId, teacherName }], bases: { 과목id: 기초 문서 }, weeks: { 과목id: 주별 문서 }
    events: 그 주(또는 그보다 넓은) 일정들. holiday → 쉬는 날, event의 classImpact 'drop' → 그 학년 수업 빠짐
    override: { subjectId, entry } 또는 그 목록 — 저장 전 입력을 미리 볼 때 (여러 과목을 함께 고칠 때는 목록) */
+/* 학년 g의 기초시간표가 그 주에 깔리는지 (spans) */
+export function ttInSpan(base, g, week) {
+  const s = base?.spans?.[g];
+  if (!s) return true;
+  return (!s.from || week >= s.from) && (!s.to || week <= s.to);
+}
+/* 수업 차례 비교용 글자: 날짜 + 교시 */
+export const ttOrderKey = (date, p) => `${date}#${String(p).padStart(2, '0')}`;
+/* 목표를 채우면 멈추는 학년의 마지막 수업 자리.
+   → { 과목id: { 학년: 마지막 수업 ttOrderKey | ''(목표 0 = 모두 뺌) | null(학년말까지 못 채움 = 빼지 않음) } }
+   events: 학년도의 휴일 + 수업 빠짐 일정 (loadYearEvents). stops가 있는 과목만 계산해요 */
+export function ttLimits({ settings, subjects = [], bases = {}, weeks = {}, events = [] }) {
+  const out = {};
+  for (const sub of subjects) {
+    const base = bases[sub.id];
+    const gs = Object.keys(base?.stops || {}).filter(g => base.stops[g] && Number.isInteger(base?.targets?.[g]));
+    if (!gs.length) continue;
+    const lim = {}, cnt = {};
+    for (const g of gs) { lim[g] = base.targets[g] <= 0 ? '' : null; cnt[g] = 0; }
+    const last = lastWeekNo(settings);
+    for (let w = 1; w <= last && gs.some(g => lim[g] === null); w++) {
+      const { lessons } = ttWeekLessons({ settings, subjects: [sub], bases: { [sub.id]: base }, weeks: { [sub.id]: weeks[sub.id] }, events, week: w });
+      lessons.sort((a, b) => a.date.localeCompare(b.date) || a.p - b.p);
+      for (const l of lessons) for (const g of l.liveGrades.map(String)) {
+        if (!(g in lim) || lim[g] !== null) continue;
+        if (++cnt[g] >= base.targets[g]) lim[g] = ttOrderKey(l.date, l.p);
+      }
+    }
+    out[sub.id] = lim;
+  }
+  return out;
+}
 function overrideEntry(override, id) {
   const o = (Array.isArray(override) ? override : override ? [override] : []).find(x => x.subjectId === id);
   return o ? (o.entry || {}) : null;
 }
-export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, events = [], rooms = [], week, override = null }) {
+export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, events = [], rooms = [], week, override = null, limits = null }) {
   const monday = weekMonday(week, settings);
   const dates = range(0, 4).map(i => addDays(monday, i));
   const holidays = events.filter(e => e.kind === 'holiday');
@@ -688,14 +723,20 @@ export function ttWeekLessons({ settings, subjects, bases = {}, weeks = {}, even
     const baseRoom = base.roomId ? rooms.find(r => r.id === base.roomId) || null : null;
     const entry = (overrideEntry(override, sub.id) || weeks[sub.id]?.weeks?.[String(week)]) || {};
     const cells = entry.cells || {}, closed = entry.closed || [];
+    const lim = limits?.[sub.id] || null;
     dates.forEach((date, d) => {
       if (off[d]) return;
       const sem = base[ttSemester(date, settings)] || {};
       for (let p = 1; p <= nP; p++) {
         const k = cellKey(d, p);
         const changed = Object.prototype.hasOwnProperty.call(cells, k) && String(cells[k]).trim() !== '';
-        const c = parseTtCell(changed ? cells[k] : sem[k], sub.name);
+        let c = parseTtCell(changed ? cells[k] : sem[k], sub.name);
         if (!c || c.skip || c.error) continue;
+        // 기간 밖 학년(기초시간표만)과 목표를 채운 뒤의 학년은 빼요
+        const key = ttOrderKey(date, p);
+        const keep = c.grades.filter(g => (changed || ttInSpan(base, g, week)) && !(lim && String(g) in lim && lim[g] !== null && key > lim[g]));
+        if (!keep.length) continue;
+        if (keep.length !== c.grades.length) c = { ...c, grades: keep, text: keep.join(',') + c.label };
         const dropBy = drops.filter(e => e.date === date && eventPeriods(e.time, settings).includes(p) && e.grades.some(g => c.grades.includes(g)));
         const dropGrades = c.grades.filter(g => dropBy.some(e => e.grades.includes(g)));
         const room = c.place !== undefined ? ttPlaceRoom(c.place, rooms) : baseRoom;     // 칸의 @장소 > 과목 기본 장소
@@ -807,18 +848,23 @@ export function ttHours({ settings, subject, base, weekDoc, events = [], today }
   const grades = new Set(Object.keys(base?.targets || {}).filter(g => base.targets[g] !== '' && base.targets[g] != null).map(Number));
   for (const sem of ['sem1', 'sem2']) for (const v of Object.values(base?.[sem] || {})) { const c = parseTtCell(v, subject.name); if (c?.grades) c.grades.forEach(g => grades.add(g)); }
   for (const w of Object.values(weekDoc?.weeks || {})) for (const v of Object.values(w.cells || {})) { const c = parseTtCell(v, subject.name); if (c?.grades) c.grades.forEach(g => grades.add(g)); }
-  for (const g of [...grades].sort((a, b) => a - b)) out[g] = { done: 0, total: 0 };
+  for (const g of [...grades].sort((a, b) => a - b)) out[g] = { done: 0, total: 0, first: null, last: null };
   const last = lastWeekNo(settings);
+  const one = { subjects: [subject], bases: { [subject.id]: base }, weeks: { [subject.id]: weekDoc } };
+  const limits = ttLimits({ settings, ...one, events });
   for (let w = 1; w <= last; w++) {
-    const { lessons } = ttWeekLessons({ settings, subjects: [subject], bases: { [subject.id]: base }, weeks: { [subject.id]: weekDoc }, events, week: w });
+    const { lessons } = ttWeekLessons({ settings, ...one, events, week: w, limits });
     for (const l of lessons) for (const g of l.liveGrades) {
-      if (!out[g]) out[g] = { done: 0, total: 0 };
+      if (!out[g]) out[g] = { done: 0, total: 0, first: null, last: null };
       out[g].total++;
       if (l.date <= today) out[g].done++;
+      if (!out[g].first || l.date < out[g].first) out[g].first = l.date;
+      if (!out[g].last || l.date > out[g].last) out[g].last = l.date;
     }
   }
   for (const [g, r] of Object.entries(out)) {
     const t = base?.targets?.[g];
+    r.stop = !!(base?.stops?.[g] && Number.isInteger(t));
     r.target = Number.isInteger(t) ? t : null;
     r.left = r.target == null ? null : r.target - r.done;
     r.status = r.target == null ? 'none' : r.total > r.target ? 'over' : r.total < r.target ? 'short' : 'ok';

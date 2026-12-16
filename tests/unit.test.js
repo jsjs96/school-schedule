@@ -490,3 +490,35 @@ test('v14: 찾기, 다른 해 같은 요일, 복사, 보강 빈 시간, 시수 �
   assert.deepEqual(S.ttHoursWarnings({ 3: { status: 'short', total: 58, target: 60, done: 2 }, 4: { status: 'ok' }, 5: { status: 'over', total: 40, target: 34, done: 1 }, 6: { status: 'none' } }),
     [{ grade: 3, status: 'short', total: 58, target: 60, done: 2 }, { grade: 5, status: 'over', total: 40, target: 34, done: 1 }]);
 });
+
+test('v16: 기간(spans)과 목표 채우면 멈춤(stops)', () => {
+  const st = S.defaultSettings(2027);          // 1주 = 3/1(월)~, 이 시험에는 휴일이 없어요
+  const sub = { id: 'gu', name: '국악', teacherId: 't1' };
+  st.subjects = [sub];
+  const sem1 = { '0-1': '3국악', '2-2': '3,4국악' };          // 3학년 주 2시간, 4학년 주 1시간
+  const lessonsOf = (base, week, limits = null, weeks = {}) => S.ttWeekLessons({ settings: st, subjects: [sub], bases: { gu: base }, weeks, week, limits }).lessons.map(l => `${l.d}-${l.p}:${l.text}`);
+  // 목표 5시간 + 멈춤 → 3주 월요일 1교시가 다섯 번째
+  const base = { sem1, targets: { 3: 5 }, stops: { 3: true } };
+  assert.deepEqual(S.ttLimits({ settings: st, subjects: [sub], bases: { gu: base } }), { gu: { 3: '2027-03-15#01' } });
+  const lim = S.ttLimits({ settings: st, subjects: [sub], bases: { gu: base } });
+  assert.deepEqual(lessonsOf(base, 3, lim), ['0-1:3국악', '2-2:4국악']);          // 수요일은 4학년만 남아요
+  assert.deepEqual(lessonsOf(base, 4, lim), ['2-2:4국악']);
+  assert.deepEqual(lessonsOf(base, 4), ['0-1:3국악', '2-2:3,4국악']);          // limits가 없으면 그대로
+  // 행사로 빠진 시간은 세지 않아요 → 끝이 뒤로 밀려요
+  const drop = { ...S.normalizeEvent({ title: '현장체험', date: '2027-03-08', grades: [3], classImpact: 'drop', time: { type: 'period', p1: 1, p2: 1 } }), id: 'd1' };
+  assert.deepEqual(S.ttLimits({ settings: st, subjects: [sub], bases: { gu: base }, events: [drop] }), { gu: { 3: '2027-03-17#02' } });
+  // 시수 현황: 목표만큼만 → 정상, 첫날·마지막 날
+  const h = S.ttHours({ settings: st, subject: sub, base, weekDoc: null, events: [], today: '2027-03-09' });
+  assert.equal(h[3].total, 5); assert.equal(h[3].status, 'ok'); assert.equal(h[3].stop, true);
+  assert.equal(h[3].first, '2027-03-01'); assert.equal(h[3].last, '2027-03-15');
+  assert.equal(S.ttHours({ settings: st, subject: sub, base: { sem1, targets: { 3: 5 } }, weekDoc: null, events: [], today: '2027-03-09' })[3].status, 'over');
+  // 목표 0 + 멈춤 → 모두 빼요, 학년말까지 못 채우면 빼지 않아요(null)
+  assert.deepEqual(S.ttLimits({ settings: st, subjects: [sub], bases: { gu: { sem1, targets: { 3: 0, 4: 999 }, stops: { 3: true, 4: true } } } }), { gu: { 3: '', 4: null } });
+  // 기간: 4학년은 2~3주에만 (직접 쓴 칸은 기간 밖이어도 들어가요)
+  const b2 = { sem1, spans: { 4: { from: 2, to: 3 } } };
+  assert.deepEqual(lessonsOf(b2, 1), ['0-1:3국악', '2-2:3국악']);
+  assert.deepEqual(lessonsOf(b2, 2), ['0-1:3국악', '2-2:3,4국악']);
+  assert.deepEqual(lessonsOf(b2, 5, null, { gu: { weeks: { 5: { cells: { '1-1': '4국악' } } } } }), ['0-1:3국악', '1-1:4국악', '2-2:3국악']);
+  assert.equal(S.ttInSpan({ spans: { 4: { from: 2, to: null } } }, 4, 30), true);
+  assert.equal(S.ttInSpan({ spans: { 4: { from: 2, to: null } } }, 4, 1), false);
+});

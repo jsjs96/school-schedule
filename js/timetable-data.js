@@ -2,7 +2,7 @@
    - 문서 하나 = 한 과목의 1년치 (문서 id: 학년도_과목id). 학년도마다 과목 수 × 2개만 읽어요.
    - 시수 현황(1년 전체)에 필요한 일정은 휴일과 "수업 빠짐" 일정만 가져와요(읽기 수를 줄이려고). */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
-const [{ db, F }, S] = await Promise.all([import(`./firebase.js?v=${V}`), import(`./schema.js?v=${V}`)]);
+const [{ db, F }, S, store] = await Promise.all([import(`./firebase.js?v=${V}`), import(`./schema.js?v=${V}`), import(`./store.js?v=${V}`)]);
 
 /* 시간표 대조·내 과목 시간표가 같이 써요: 보던 주·과목을 기억해요 */
 export const mem = { week: null, subjectId: null, subjectIds: null, tab: 'week', sem: 'sem1', grade: 0 };
@@ -10,10 +10,28 @@ export const mem = { week: null, subjectId: null, subjectIds: null, tab: 'week',
 const mapBy = (snap) => Object.fromEntries(snap.docs.map(d => [d.data().subjectId, { id: d.id, ...d.data() }]));
 const auditRef = () => F.doc(F.collection(db, S.COL.audit));
 
-/* 학년도의 기초·주별 문서 지켜보기 → cb({ bases, weeks, ready }) */
+/* 목표를 채우면 멈추는 학년이 있는지 */
+const hasStops = (bases) => Object.values(bases || {}).some(b => Object.values(b.stops || {}).some(Boolean));
+/* 목표 채움 자리 (S.ttLimits). 멈추는 학년이 없으면 일정을 읽지 않아요 */
+export async function limitsFor(settings, bases, weeks) {
+  if (!hasStops(bases)) return {};
+  const events = await yearEventsCached(settings);
+  return S.ttLimits({ settings, subjects: settings.subjects || [], bases, weeks, events });
+}
+
+/* 학년도의 기초·주별 문서 지켜보기 → cb({ bases, weeks, limits, ready })
+   limits = 목표 채움 자리 (S.ttLimits). 계산이 끝나야 ready예요 */
 export function watchYear(year, cb) {
-  const out = { bases: null, weeks: null };
-  const send = () => cb({ bases: out.bases || {}, weeks: out.weeks || {}, ready: !!(out.bases && out.weeks) });
+  const out = { bases: null, weeks: null, limits: null };
+  let run = 0;
+  const send = () => {
+    const ready = !!(out.bases && out.weeks);
+    if (!ready) { cb({ bases: out.bases || {}, weeks: out.weeks || {}, limits: {}, ready: false }); return; }
+    const my = ++run, bases = out.bases, weeks = out.weeks;
+    if (!hasStops(bases)) { cb({ bases, weeks, limits: {}, ready: true }); return; }
+    limitsFor(store.settingsOrDefault(), bases, weeks).catch((e) => { console.error(e); return {}; })
+      .then(limits => { if (my === run) cb({ bases, weeks, limits, ready: true }); });
+  };
   const u1 = F.onSnapshot(F.query(F.collection(db, S.COL.ttBase), F.where('year', '==', year)), (s) => { out.bases = mapBy(s); send(); }, (e) => { console.error(e); out.bases = {}; send(); });
   const u2 = F.onSnapshot(F.query(F.collection(db, S.COL.ttWeeks), F.where('year', '==', year)), (s) => { out.weeks = mapBy(s); send(); }, (e) => { console.error(e); out.weeks = {}; send(); });
   return () => { u1(); u2(); };
@@ -25,6 +43,14 @@ export async function loadYearEvents(settings) {
   const q = (field, value) => F.getDocs(F.query(F.collection(db, S.COL.events), F.where(field, '==', value)));
   const [h, d] = await Promise.all([q('kind', 'holiday'), q('classImpact', 'drop')]);
   return [...h.docs, ...d.docs].map(x => ({ id: x.id, ...x.data() })).filter(e => e.date >= from && e.date <= to);
+}
+/* 위와 같지만 1분 동안은 다시 읽지 않아요 (목표 채움 계산용) */
+let yearEvCache = { at: 0, year: 0, list: null };
+export async function yearEventsCached(settings) {
+  if (yearEvCache.list && yearEvCache.year === settings.year && Date.now() - yearEvCache.at < 60000) return yearEvCache.list;
+  const list = await loadYearEvents(settings);
+  yearEvCache = { at: Date.now(), year: settings.year, list };
+  return list;
 }
 
 const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
@@ -56,10 +82,10 @@ export async function saveWeek({ subject, week, entry, weekDoc, user, settings }
   return true;
 }
 
-/* 기초시간표 저장. data: { sem1, sem2, targets } → 바뀐 게 없으면 false */
+/* 기초시간표 저장. data: { sem1, sem2, targets, roomId, spans, stops } → 바뀐 게 없으면 false */
 export async function saveBase({ subject, data, baseDoc, user, settings }) {
-  const before = baseDoc ? { sem1: baseDoc.sem1 || {}, sem2: baseDoc.sem2 || {}, targets: baseDoc.targets || {}, roomId: baseDoc.roomId || null } : null;
-  const after = { sem1: data.sem1, sem2: data.sem2, targets: data.targets, roomId: data.roomId || null };
+  const before = baseDoc ? { sem1: baseDoc.sem1 || {}, sem2: baseDoc.sem2 || {}, targets: baseDoc.targets || {}, roomId: baseDoc.roomId || null, spans: baseDoc.spans || {}, stops: baseDoc.stops || {} } : null;
+  const after = { sem1: data.sem1, sem2: data.sem2, targets: data.targets, roomId: data.roomId || null, spans: data.spans || {}, stops: data.stops || {} };
   if (same(before, after)) return false;
   const id = S.ttDocId(settings.year, subject.id);
   const batch = F.writeBatch(db);
@@ -82,7 +108,8 @@ export async function lessonBookingsOn(date, settings, rooms) {
   if (!ttCache.data || ttCache.year !== settings.year || Date.now() - ttCache.at > 60000) {
     const q = (c) => F.getDocs(F.query(F.collection(db, c), F.where('year', '==', settings.year)));
     const [b, w] = await Promise.all([q(S.COL.ttBase), q(S.COL.ttWeeks)]);
-    ttCache = { at: Date.now(), year: settings.year, data: { bases: mapBy(b), weeks: mapBy(w) } };
+    const data = { bases: mapBy(b), weeks: mapBy(w) };
+    ttCache = { at: Date.now(), year: settings.year, data: { ...data, limits: await limitsFor(settings, data.bases, data.weeks).catch(() => ({})) } };
   }
   const mon = S.weekMonday(week, settings);
   const ev = await F.getDocs(F.query(F.collection(db, S.COL.events), F.where('date', '>=', mon), F.where('date', '<=', S.addDays(mon, 4))));
