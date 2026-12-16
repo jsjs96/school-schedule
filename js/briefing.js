@@ -24,7 +24,7 @@ export function mount(el) {
   let st = store.settingsOrDefault();
   const mon = S.mondayOf(today), fri = S.addDays(mon, 4), until = S.addDays(today, 7);
   let events = null, bookings = null, tt = null, warns = null;
-  const unE = store.watchEvents(mon < today ? mon : today, until > fri ? until : fri, (l) => { events = l || []; draw(); });
+  const unE = store.watchEvents(mon < today ? mon : today, S.addDays(until, 14), (l) => { events = l || []; draw(); });   // 2주 더: 여러 날 일정의 끝날을 알려고
   const unB = BK.watchBookings(mon, fri, (l) => { bookings = l || []; draw(); });
   let unT = TD.watchYear(st.year, (x) => { tt = x; draw(); });
   AL.myHoursWarnings(me).then(l => { warns = l; draw(); }).catch(() => { warns = []; draw(); });
@@ -66,7 +66,10 @@ export function mount(el) {
     const mySubs = TT.subjectsWithNames(st).filter(s => s.teacherId === me?.id).map(s => s.id);
     const myLessons = tw && d < 5 ? tw.w.lessons.filter(l => l.date === today && mySubs.includes(l.subjectId)).sort((a, b) => a.p - b.p) : [];
     const upcoming = C.sortDay(events.filter(e => e.date > today && e.date <= until && e.kind !== 'duty'), st)
-      .sort((a, b) => a.date.localeCompare(b.date) || S.startMinute(a.time, st) - S.startMinute(b.time, st)).slice(0, 8);
+      .sort((a, b) => a.date.localeCompare(b.date) || S.startMinute(a.time, st) - S.startMinute(b.time, st))
+      .filter((e, i, arr) => !e.groupId || arr.findIndex(x => x.groupId === e.groupId) === i).slice(0, 8);   // 여러 날 일정은 한 줄로
+    const lastOf = (e) => (e.groupId ? events.filter(x => x.groupId === e.groupId).map(x => x.date).sort().at(-1) : e.date);
+    const dayLabel = (e) => { const z = lastOf(e); const one = (d) => `${md(d)}(${WD[S.weekday(d)]})`; return z > e.date ? `${one(e.date)}~${one(z)}` : one(e.date); };
     const docN = S.can(me, 'holiday.edit') ? store.state.docChanges : 0;
 
     const stat = (n, label, href, tone = '') => `<a class="bstat ${tone}" href="${href}"><b>${n}</b><span>${label}</span></a>`;
@@ -109,7 +112,7 @@ export function mount(el) {
     if (docN) parts.push(card('문서에서 바뀐 것', '#weekly', `<p class="bnote">주간·월간계획 문서에서 직접 고친 줄이 <b>${docN}건</b> 있어요. 확인하고 일정에 반영하거나 무시해 주세요.</p>`, 'alert'));
 
     parts.push(card('다가오는 일정', '#week', upcoming.length
-      ? `<ul class="blist">${upcoming.map(e => row(`${md(e.date)}(${WD[S.weekday(e.date)]})`, `${e.kind === 'holiday' ? '*' : ''}${e.title}`, e.kind === 'holiday' ? '쉬는 날' : time(e), e.kind === 'holiday' ? 'hol' : '')).join('')}</ul>`
+      ? `<ul class="blist">${upcoming.map(e => row(dayLabel(e), `${e.kind === 'holiday' ? '*' : ''}${e.title}`, e.kind === 'holiday' ? '쉬는 날' : time(e), e.kind === 'holiday' ? 'hol' : '')).join('')}</ul>`
       : empty('일주일 안에 다가오는 일정이 없어요.'), 'span2'));
 
     grid.innerHTML = parts.join('');

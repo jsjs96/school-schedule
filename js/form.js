@@ -213,6 +213,8 @@ export function openEventForm(opts = {}) {
         docSync: { weekly: checked('docWeekly'), monthly: kind === 'event' && checked('docMonthly') }
       };
     }
+    let gspan = null;   // 고치는 일정이 여러 날이면 { start, end }
+    if (editing && ev.groupId) import(`./docsync.js?v=${V}`).then(DS => DS.groupSpans([ev.groupId])).then(g => { gspan = g[ev.groupId] || null; if (gspan && gspan.dates.length > 1 && form.isConnected) update(); else gspan = null; }).catch(() => {});
     const dates = () => {
       const d = val('date');
       return checked('multi') ? S.dateRange(d, val('end'), checked('skipWeekend')) : [d];
@@ -248,13 +250,16 @@ export function openEventForm(opts = {}) {
       $('[data-doc-weekly]', form).textContent = `주간계획 · ${dl} 칸 · ${kind === 'duty' ? '근무상황' : '주요 교육 활동'}`;
       $('[data-doc-monthly]', form).textContent = `월간계획 · ${inp.date ? +inp.date.slice(5, 7) + '월' : ''} · 주요 행사`;
       const rooms = store.state.rooms;
-      const ds = dates(), span = ds.length > 1 ? { start: ds[0], end: ds[ds.length - 1] } : null;
+      const ds = dates();
+      // 여러 날 일정의 하루를 고칠 때: 문서에는 첫날에만 기간과 함께 써요 (docsync와 같은 규칙)
+      const later = editing && gspan && inp.date !== gspan.start;
+      const span = ds.length > 1 ? { start: ds[0], end: ds[ds.length - 1] } : (editing && gspan && !later ? gspan : null);
       const wLines = kind === 'duty' ? S.docDutyLines([ne], settings, rooms) : S.docActLines(ne, settings, rooms, span);
       const prev = [];
       if (inp.docSync.weekly) prev.push(kind === 'duty' && !wLines.length ? `주간계획에는 ${esc(ne.dutyType || '')}을(를) 쓰지 않아요 (출장만 써요)` : `주간계획 · ${esc(dl)} 칸에<br><b class="pre">${wLines.map(esc).join('<br>')}</b>`);
       if (inp.docSync.monthly && kind === 'event') prev.push(`월간계획 · ${+inp.date.slice(8, 10)}일 칸에<br><b class="pre">${esc(S.docMonthLine(ne, settings, rooms, span))}</b> <span class="muted">· 담당 ${esc(S.docOwner(ne))}</span>`);
       $('[data-owner-field]', form).hidden = !(inp.docSync.monthly && kind === 'event');
-      $('[data-preview]', form).innerHTML = dl && ne.title ? prev.join('<br>') : '';
+      $('[data-preview]', form).innerHTML = dl && ne.title ? (later && kind === 'event' ? `여러 날 일정이라 문서에는 첫날(${esc(S.docDateLabel(gspan.start))}) 칸에만 써요.` : prev.join('<br>')) : '';
       $('[data-preview]', form).hidden = !$('[data-preview]', form).innerHTML;
       // 특별실 확인 (잠깐 기다렸다가)
       clearTimeout(roomTimer);
@@ -336,7 +341,7 @@ export function openEventForm(opts = {}) {
           const clashes = [];
           for (const d of ds) {
             const c = await EV.roomConflicts({ ...ne, date: d }, ctx, editing ? ev.id : null);
-            if (c.length) clashes.push(`${d.slice(5).replace('-', '/')} ${c.map(x => x.title).join(', ')}`);
+            if (c.length) clashes.push(`${+d.slice(5, 7)}/${+d.slice(8, 10)} ${c.map(x => x.title).join(', ')}`);
           }
           if (clashes.length) {
             const go = await U.ask('특별실 예약이 겹쳐요', `${esc(clashes.join(' / '))}<br>그래도 저장할까요? 특별실 활용표에 겹침으로 표시돼요.`,

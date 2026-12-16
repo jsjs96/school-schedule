@@ -161,16 +161,19 @@ export async function resolveChange(ch, status, user) {
 
 /* 문서 탭 목록 [{ title, id }] — 달력 옆에 월간계획을 그 달 탭으로 띄울 때 써요.
    앱스 스크립트에 물어보고 이 기기에 하루 동안 저장해 둬요. 못 받으면 [] (탭 없이 열어요) */
+const tabsFail = new Map();   // 못 받은 문서는 10분 동안 다시 묻지 않아요 (달을 넘길 때마다 기다리지 않게)
 export async function docTabs(docId) {
   const key = `docTabs:${docId}`;
+  if (Date.now() - (tabsFail.get(docId) || 0) < 6e5) return [];
   try { const c = JSON.parse(localStorage.getItem(key) || 'null'); if (c && Date.now() - c.at < 864e5 && Array.isArray(c.tabs)) return c.tabs; } catch (e) { /* 다시 받아요 */ }
   try {
     const d = await docsSettings();
+    if (!d.gasUrl) return [];
     const r = await callGas(d.gasUrl, { action: 'tabs', docId }, 30000);
     const tabs = (r.tabs || []).filter(t => t && t.id);
     try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), tabs })); } catch (e) { /* 저장 못 해도 괜찮아요 */ }
     return tabs;
-  } catch (e) { console.warn('문서 탭 목록', e); return []; }
+  } catch (e) { tabsFail.set(docId, Date.now()); console.warn('문서 탭 목록', e); return []; }
 }
 /* 탭 이름이 "3월"처럼 그 달로 시작하는 탭 id */
 export function monthTabId(tabs, month) {

@@ -207,6 +207,13 @@ export function mount(el) {
   }
 
   /* 보강 도우미: 행사로 빠진 수업마다 이번 주에 넣을 수 있는 빈 교시(그 학년·선생님이 비어 있는 시간)를 보여 주고, 누르면 그 칸에 넣어요 */
+  /* 이미 지난 시간은 보강 자리로 권하지 않아요 (오늘이면 시작 전인 교시만) */
+  function notPast(x) {
+    const today = U.todayYmd();
+    if (x.date !== today) return x.date > today;
+    const per = (st.periods || []).find(q => +q.no === x.p), now = new Date();
+    return !per || S.startMinute({ type: 'clock', start: per.start }, st) > now.getHours() * 60 + now.getMinutes();
+  }
   function drawMakeup(w, chosen) {
     const box = $('[data-makeup]', el);
     if (!box) return;
@@ -214,11 +221,11 @@ export function mount(el) {
     const drops = w.dropped.filter(l => ids.includes(l.subjectId));
     if (!drops.length) { box.innerHTML = '<span class="muted small">이번 주에 행사로 빠진 수업이 없어요</span>'; return; }
     box.innerHTML = `<div class="tt-list">${drops.map(l => {
-      const sub = byId(l.subjectId), slots = S.ttMakeupSlots(w, l, st), ed = canEditSub(sub);
+      const sub = byId(l.subjectId), slots = S.ttMakeupSlots(w, l, st).filter(notPast), ed = canEditSub(sub);
       const text = `${l.dropGrades.join(',')}${sub?.name || ''}`;
       return `<div class="tt-li mk"><b>${esc(S.docDateLabel(l.date))} ${l.p}교시 · ${esc(text)}</b><span>${esc(l.dropBy.map(e => e.title).join(', '))}(으)로 빠짐</span>
         ${slots.length ? `<div class="mk-slots" role="group" aria-label="${esc(text)} 보강 넣을 시간">${slots.slice(0, 10).map(x => `<button type="button" class="mk-slot" data-mk="${esc(l.subjectId)}|${x.d}-${x.p}|${esc(text)}" ${ed ? '' : 'disabled'}>${S.DAYS[x.d]} ${x.p}교시</button>`).join('')}</div>`
-          : '<span class="muted small">이번 주에는 빈 시간이 없어요. 다음 주에 넣어 보세요.</span>'}</div>`;
+          : '<span class="muted small">이번 주에는 남은 빈 시간이 없어요. 다음 주로 넘겨서 넣어 보세요.</span>'}</div>`;
     }).join('')}</div><span class="hint">빈 시간 = 그 학년 수업·행사가 없고 선생님도 수업이 없는 ${Math.min(st.allDayPeriods || 6, st.periods.length)}교시까지. 누르면 바뀐 것만 입력 칸에 들어가요(저장을 눌러야 들어가요).</span>`;
   }
 
