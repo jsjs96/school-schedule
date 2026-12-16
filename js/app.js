@@ -413,4 +413,29 @@ if (!FB.configured) {
    개발·시험(?emu=)에서는 쓰지 않아요. */
 if ('serviceWorker' in navigator && !new URLSearchParams(location.search).has('emu')) {
   navigator.serviceWorker.register(`./sw.js?v=${V}`).catch(e => console.warn('서비스 워커 등록 실패', e));
+  verifyCache();
+}
+
+/* 저장해 둔 파일 확인 (버전마다 한 번, 연 지 2분 뒤).
+   GitHub Pages는 올린 뒤 1~2분 동안 새 파일과 옛 파일이 섞여 나올 수 있어요. 그때 처음 열면
+   옛 파일이 새 번호(?v=)로 저장돼 계속 옛 화면이 나와요. 인터넷의 파일과 다르면 새 것으로 바꿔 둬요. */
+function verifyCache() {
+  const key = `bonggang-verified-${V}`;
+  if (!('caches' in window) || localStorage.getItem(key)) return;
+  setTimeout(async () => {
+    try {
+      const c = await caches.open(`bonggang-v${V}`);
+      let fixed = 0;
+      for (const req of await c.keys()) {
+        const u = new URL(req.url);
+        if (u.origin !== location.origin || u.searchParams.get('v') !== V) continue;
+        const res = await fetch(u.href, { cache: 'no-store' }).catch(() => null);
+        if (!res?.ok) continue;
+        const [now, saved] = await Promise.all([res.clone().text(), c.match(req).then(r => r ? r.text() : '')]);
+        if (now !== saved) { await c.put(req, res); fixed++; }
+      }
+      localStorage.setItem(key, '1');
+      if (fixed) U.toast('새 버전 파일을 받았어요. 앱을 닫았다 다시 열면 바뀌어요.', 6000);
+    } catch (e) { console.warn('저장한 파일 확인 실패', e); }
+  }, 120000);
 }
