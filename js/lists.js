@@ -46,7 +46,7 @@ export function mountDuty(el) {
   function draw() {
     const [y, m] = dutyYm.split('-').map(Number);
     $('[data-title]', el).textContent = `${y}년 ${m}월`;
-    $('[data-view]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === dutyView)));
+    $$('[data-view]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === dutyView)));
     $('[data-cal]', el).hidden = dutyView !== 'cal';
     $('[data-legend]', el).hidden = dutyView !== 'cal';
     const box = $('[data-list]', el);

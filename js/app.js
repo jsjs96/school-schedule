@@ -12,7 +12,7 @@ const wide = window.matchMedia('(min-width: 900px)');
 /* ---------- 화면 목록 ---------- */
 // side: PC 왼쪽 메뉴 / tab: 휴대폰 아래 탭 / admin: 관리자만 / step: 몇 단계에서 만드는지 / load: 화면 모듈
 const ROUTES = [
-  { id: 'home', label: '브리핑', side: true, tab: '브리핑', load: async () => (await import(`./briefing.js?v=${V}`)).mount },
+  { id: 'home', label: '홈', side: true, tab: '홈', load: async () => (await import(`./briefing.js?v=${V}`)).mount },
   { id: 'calendar', label: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
   { id: 'week', label: '이번 주 일정', tab: '일정', load: async () => (await import(`./week.js?v=${V}`)).mount },
   { id: 'timetable', label: '시간표 대조', side: true, load: async () => (await import(`./timetable.js?v=${V}`)).mount },
@@ -26,7 +26,7 @@ const ROUTES = [
   { id: 'more', label: '더보기', tab: '더보기' }
 ];
 const routeOf = (id) => ROUTES.find(r => r.id === id);
-const defaultRoute = () => 'home';   // 첫 화면: 브리핑 (2026-12-16 사용자 요청, 홈 화면처럼)
+const defaultRoute = () => 'home';   // 첫 화면: 홈(브리핑) (2026-12-16 사용자 요청, 홈 화면처럼)
 
 let forcePw = false;            // 초기 비밀번호면 바꾸기 전까지 닫을 수 없음
 let unmount = null;             // 지금 화면 정리 함수
