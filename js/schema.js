@@ -330,7 +330,7 @@ export function diffFields(before = {}, after = {}) {
 }
 
 export const FIELD_LABEL = { title: '제목', date: '날짜', time: '시간', grades: '대상 학년', target: '대상', owner: '담당자', classImpact: '수업 처리', place: '장소', scope: '공유 범위', dept: '담당', role: '권한', pw: '비밀번호', dutyType: '근무 종류', dutyStaffId: '대상자', holidayType: '휴일 종류', docSync: '문서 입력', memo: '메모', kind: '종류',
-  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소', spans: '기간', stops: '목표 채우면 멈춤' };
+  name: '이름', position: '소속', grade: '학년', active: '사용', order: '순서', location: '위치', periods: '교시', note: '메모', year: '학년도', lunch: '점심', allDayPeriods: '종일 교시', firstMonday: '첫 주', sem2Monday: '2학기 시작', vacations: '방학', depts: '부서', dutyTypes: '근무 종류', subjects: '교과 담당', schoolName: '학교 이름', sem1: '1학기 기초시간표', sem2: '2학기 기초시간표', targets: '목표 시수', cells: '바뀐 칸', closed: '휴업', roomId: '수업 장소', spans: '시작 주' };
 
 /* 이력 한 줄 요약: "학부모 총회 날짜 변경 3/10 → 3/9" */
 export function auditSummary(action, label, changes = {}) {
@@ -600,9 +600,8 @@ export function bookingOwner(b) {
 
 /* ---------- 시간표 대조 (7단계) ----------
    - 기초시간표(timetableBase): 과목마다 sem1·sem2 = { '요일-교시': '3과학' }, targets = { '3': 102 }
-       spans = { '3': { from: 주 번호, to: 주 번호 } } (선택) — 그 학년은 기초시간표를 이 기간에만 깔아요
-       stops = { '3': true } (선택) — 그 학년은 목표 시수를 채우면 그 뒤 수업을 빼요 (행사로 빠진 시간·휴업은 세지 않아요)
-       주별 입력에 직접 쓴 칸은 기간 밖이어도 들어가요. 목표 채움은 직접 쓴 칸에도 똑같이 적용돼요.
+       spans = { '3': { from: 주 번호 } } (선택) — 그 학년은 기초시간표를 이 주부터 깔아요 (주별 입력에 직접 쓴 칸은 그 전이어도 들어가요)
+       목표 시수가 있는 학년은 목표를 채우면 그 뒤 수업을 빼요 (직접 쓴 칸도 같이 세요. 행사로 빠진 시간·휴업은 세지 않아요)
    - 주별 입력(timetableWeeks): weeks['주 번호'] = { cells: { '요일-교시': '5과학' | 'x' }, closed: [요일], memo }
    - 칸 글자: '3과학' = 3학년 과학, '1,2체육' = 1·2학년 함께(시수는 학년마다 1), 'x' = 이번 주만 빼기, 학년만 써도 돼요('3') */
 
@@ -684,12 +683,12 @@ export function ttInSpan(base, g, week) {
 export const ttOrderKey = (date, p) => `${date}#${String(p).padStart(2, '0')}`;
 /* 목표를 채우면 멈추는 학년의 마지막 수업 자리.
    → { 과목id: { 학년: 마지막 수업 ttOrderKey | ''(목표 0 = 모두 뺌) | null(학년말까지 못 채움 = 빼지 않음) } }
-   events: 학년도의 휴일 + 수업 빠짐 일정 (loadYearEvents). stops가 있는 과목만 계산해요 */
+   events: 학년도의 휴일 + 수업 빠짐 일정 (loadYearEvents). 목표 시수가 있는 학년만 계산해요 */
 export function ttLimits({ settings, subjects = [], bases = {}, weeks = {}, events = [] }) {
   const out = {};
   for (const sub of subjects) {
     const base = bases[sub.id];
-    const gs = Object.keys(base?.stops || {}).filter(g => base.stops[g] && Number.isInteger(base?.targets?.[g]));
+    const gs = Object.keys(base?.targets || {}).filter(g => Number.isInteger(base.targets[g]));
     if (!gs.length) continue;
     const lim = {}, cnt = {};
     for (const g of gs) { lim[g] = base.targets[g] <= 0 ? '' : null; cnt[g] = 0; }
@@ -864,7 +863,6 @@ export function ttHours({ settings, subject, base, weekDoc, events = [], today }
   }
   for (const [g, r] of Object.entries(out)) {
     const t = base?.targets?.[g];
-    r.stop = !!(base?.stops?.[g] && Number.isInteger(t));
     r.target = Number.isInteger(t) ? t : null;
     r.left = r.target == null ? null : r.target - r.done;
     r.status = r.target == null ? 'none' : r.total > r.target ? 'over' : r.total < r.target ? 'short' : 'ok';

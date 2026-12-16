@@ -10,9 +10,9 @@ export const mem = { week: null, subjectId: null, subjectIds: null, tab: 'week',
 const mapBy = (snap) => Object.fromEntries(snap.docs.map(d => [d.data().subjectId, { id: d.id, ...d.data() }]));
 const auditRef = () => F.doc(F.collection(db, S.COL.audit));
 
-/* 목표를 채우면 멈추는 학년이 있는지 */
-const hasStops = (bases) => Object.values(bases || {}).some(b => Object.values(b.stops || {}).some(Boolean));
-/* 목표 채움 자리 (S.ttLimits). 멈추는 학년이 없으면 일정을 읽지 않아요 */
+/* 목표 시수가 있는 학년이 있는지 (있으면 목표를 채운 뒤 수업을 빼요) */
+const hasStops = (bases) => Object.values(bases || {}).some(b => Object.values(b.targets || {}).some(Number.isInteger));
+/* 목표 채움 자리 (S.ttLimits). 목표가 하나도 없으면 일정을 읽지 않아요 */
 export async function limitsFor(settings, bases, weeks) {
   if (!hasStops(bases)) return {};
   const events = await yearEventsCached(settings);
@@ -82,10 +82,10 @@ export async function saveWeek({ subject, week, entry, weekDoc, user, settings }
   return true;
 }
 
-/* 기초시간표 저장. data: { sem1, sem2, targets, roomId, spans, stops } → 바뀐 게 없으면 false */
+/* 기초시간표 저장. data: { sem1, sem2, targets, roomId, spans } → 바뀐 게 없으면 false */
 export async function saveBase({ subject, data, baseDoc, user, settings }) {
-  const before = baseDoc ? { sem1: baseDoc.sem1 || {}, sem2: baseDoc.sem2 || {}, targets: baseDoc.targets || {}, roomId: baseDoc.roomId || null, spans: baseDoc.spans || {}, stops: baseDoc.stops || {} } : null;
-  const after = { sem1: data.sem1, sem2: data.sem2, targets: data.targets, roomId: data.roomId || null, spans: data.spans || {}, stops: data.stops || {} };
+  const before = baseDoc ? { sem1: baseDoc.sem1 || {}, sem2: baseDoc.sem2 || {}, targets: baseDoc.targets || {}, roomId: baseDoc.roomId || null, spans: baseDoc.spans || {} } : null;
+  const after = { sem1: data.sem1, sem2: data.sem2, targets: data.targets, roomId: data.roomId || null, spans: data.spans || {} };
   if (same(before, after)) return false;
   const id = S.ttDocId(settings.year, subject.id);
   const batch = F.writeBatch(db);

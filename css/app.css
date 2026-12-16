@@ -821,7 +821,7 @@ textarea.input { resize: vertical; line-height: 1.5; }
   .bstat span { font-size: clamp(10px, 3vw, 12px); overflow-wrap: anywhere; }
 }
 
-/* v16: 기초시간표 학년별 목표·기간·목표 채우면 멈춤 */
+/* v16: 기초시간표 학년별 목표·시작 주 (목표를 채우면 멈춤) */
 .gplan { display: flex; flex-direction: column; gap: 6px; }
 .gp-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 8px 0; border-bottom: 1px solid #EEF0EE; font-size: 13px; }
 .gp-g { font-weight: 700; min-width: 40px; }
@@ -830,12 +830,8 @@ textarea.input { resize: vertical; line-height: 1.5; }
 .gp-f > span:first-child { color: var(--muted); }
 .gp-t { width: 72px; text-align: center; padding: 8px 4px; }
 .gp-span select { width: auto; min-width: 0; max-width: 150px; padding: 8px 6px; }
-.gp-stop { min-height: 44px; cursor: pointer; }
-.gp-stop > span:first-child { color: inherit; }
-.gp-stop input { width: 20px; height: 20px; accent-color: var(--green); }
 .gp-end { flex-basis: 100%; padding-left: 52px; }
 .hours-tbl tbody th small { display: block; font-weight: 400; font-size: 11px; }
-.hr-stop { color: var(--green); }
 @media (max-width: 899px) {
   .gp-end { padding-left: 0; }
   .gp-span select { max-width: 36vw; flex: 1 1 0; }
