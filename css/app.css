@@ -89,11 +89,22 @@ a { color: var(--green); }
   .topbar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 5; background: var(--side); color: #fff; padding: calc(10px + env(safe-area-inset-top)) 16px 10px; min-height: 56px; }
   .topbar b { font-size: 17px; font-weight: 700; }
   .topbar small { color: var(--side-muted); font-size: 12px; margin-left: auto; }
-  .content { padding: 16px 16px calc(96px + env(safe-area-inset-bottom)); }
+  .content { padding: 16px 16px calc(108px + env(safe-area-inset-bottom)); }
   .page-title { display: none; }                    /* 휴대폰은 위 막대에 제목이 있어요 */
-  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; background: #fff; border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-  .tabs a { min-height: 64px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; text-decoration: none; color: #6B7178; font-size: 12px; }
+  /* 아래 막대: 화면 위에 떠 있는 둥근 막대. 고른 칸 뒤의 표시(::before)가 미끄러져 옮겨 가요 (--i, --on은 app.js) */
+  .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); position: fixed; left: 12px; right: 12px; bottom: calc(10px + env(safe-area-inset-bottom)); max-width: 520px; margin: 0 auto; z-index: 5; padding: 6px;
+    background: rgba(255, 255, 255, .86); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6);
+    border: 1px solid rgba(20, 56, 47, .08); border-radius: 24px; box-shadow: 0 12px 32px rgba(20, 56, 47, .18), 0 2px 8px rgba(20, 56, 47, .08);
+    animation: bar-in .5s .1s cubic-bezier(.2, .9, .2, 1.1) both; }
+  .tabs::before { content: ''; position: absolute; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / 4); border-radius: 18px; background: var(--ok-bg);
+    transform: translateX(calc(var(--i, 0) * 100%)); opacity: var(--on, 0); transition: transform .42s cubic-bezier(.3, 1.25, .5, 1), opacity .2s ease; }
+  .tabs a { position: relative; min-height: 56px; border-radius: 18px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; text-decoration: none; color: #6B7178; font-size: 12px;
+    -webkit-tap-highlight-color: transparent; transition: color .2s ease, transform .15s ease; }
+  .tabs a svg { transition: transform .35s cubic-bezier(.3, 1.5, .5, 1); }
   .tabs a[aria-current="page"] { color: var(--green); font-weight: 700; }
+  .tabs a[aria-current="page"] svg { transform: translateY(-1px) scale(1.14); }
+  .tabs a:active { transform: scale(.92); }
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .tabs { background: #fff; } }
   .more-list { display: flex; flex-direction: column; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
   .more-list a, .more-list button { display: flex; align-items: center; justify-content: space-between; min-height: 52px; padding: 0 16px; border: 0; border-bottom: 1px solid #EEF0EE; background: #fff; text-decoration: none; color: var(--ink); font-size: 15px; text-align: left; width: 100%; }
   .more-list > :last-child { border-bottom: 0; }
@@ -109,7 +120,7 @@ a { color: var(--green); }
 .modal-actions .btn { flex: 1; }
 
 .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 60; max-width: min(92vw, 440px); background: var(--side); color: #fff; padding: 12px 18px; border-radius: 12px; font-size: 14px; text-align: center; box-shadow: 0 8px 20px rgba(0,0,0,.2); }
-@media (max-width: 899px) { .toast { bottom: calc(84px + env(safe-area-inset-bottom)); } }
+@media (max-width: 899px) { .toast { bottom: calc(96px + env(safe-area-inset-bottom)); } }
 
 /* =================== 3단계: 달력·일정 =================== */
 .no-scroll { overflow: hidden; }
@@ -308,7 +319,7 @@ a { color: var(--green); }
   .page-week { padding-top: 0; padding-bottom: calc(170px + env(safe-area-inset-bottom)); }
   .wk-head { margin: 0 -16px; border-radius: 0; padding: calc(18px + env(safe-area-inset-top)) 20px 16px; position: sticky; top: 0; z-index: 3; }
   .wk-sec { scroll-margin-top: 170px; }
-  .fab { right: 20px; bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .fab { right: 20px; bottom: calc(92px + env(safe-area-inset-bottom)); }
 }
 
 /* =================== 5단계: 관리자 =================== */
@@ -389,7 +400,7 @@ textarea.input { resize: vertical; line-height: 1.5; }
   .vac-row { flex-wrap: wrap; }
   .vac-row .input:first-child { flex: 1 1 100%; }
   .audit-item { grid-template-columns: 1fr; gap: 4px; }
-  .save-bar { bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .save-bar { bottom: calc(80px + env(safe-area-inset-bottom)); }
 }
 
 /* =================== 6단계: 특별실 활용 =================== */
@@ -642,8 +653,20 @@ textarea.input { resize: vertical; line-height: 1.5; }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(.97); } to { opacity: 1; transform: none; } }
 @keyframes slide-up { from { transform: translateY(24px); opacity: .4; } to { transform: none; opacity: 1; } }
+@keyframes bar-in { from { opacity: 0; transform: translateY(120%); } to { opacity: 1; transform: none; } }
 @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
-.content { animation: fade-up .32s cubic-bezier(.2, .7, .2, 1) both; }
+/* 화면 전환: 새 화면은 넘어가는 방향(--dx)에서 살짝 밀려 들어오고, 앞 화면은 흐려지며 빠져요.
+   .content 자체에는 transform을 쓰지 않아요(안의 고정 단추·저장 막대 자리가 흔들리지 않게) */
+@keyframes page-in { from { opacity: 0; transform: translate(var(--dx, 0px), 10px); } to { opacity: 1; transform: none; } }
+@keyframes page-out { to { opacity: 0; } }
+.content > :not(.fab):not(.save-bar) { animation: page-in .36s cubic-bezier(.2, .8, .2, 1) both; }
+.content > :nth-child(2):not(.fab):not(.save-bar) { animation-delay: .03s; }
+.content > :nth-child(n+3):not(.fab):not(.save-bar) { animation-delay: .06s; }
+.content.leaving { animation: page-out .13s ease-in both; pointer-events: none; }
+.content.leaving > * { transition: transform .13s ease-in; transform: translateX(var(--dx, 0px)); }
+.fab { animation: pop-in .3s .12s cubic-bezier(.3, 1.4, .5, 1) both; }
+.menu a { transition: background-color .2s ease, color .2s ease, padding-left .2s ease; }
+.menu a[aria-current="page"] { box-shadow: inset 3px 0 0 #8FD3B8; }
 .modal-back, .sheet-back { animation: fade-in .18s ease-out both; }
 .modal, .sheet { animation: pop-in .24s cubic-bezier(.2, .8, .2, 1) both; }
 .toast { animation: toast-in .24s cubic-bezier(.2, .8, .2, 1) both; }

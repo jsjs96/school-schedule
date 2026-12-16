@@ -29,6 +29,8 @@ const defaultRoute = () => (wide.matches ? 'calendar' : 'week');   // 첫 화면
 let forcePw = false;            // 초기 비밀번호면 바꾸기 전까지 닫을 수 없음
 let unmount = null;             // 지금 화면 정리 함수
 let shownRoute = null;
+let shownOrder = null;          // 앞 화면의 메뉴 차례 (넘어가는 방향을 정해요)
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 /* ---------- 로그인 화면 ---------- */
 function renderLogin(notice = '') {
@@ -256,15 +258,35 @@ async function route(force = false) {
     const on = a.dataset.route === id || (a.dataset.route === 'more' && !r.tab && !wide.matches);
     on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
   });
+  // 휴대폰 아래 막대: 고른 칸 뒤의 둥근 표시가 미끄러져 옮겨 가요
+  const tabs = root.querySelector('.tabs');
+  if (tabs) { const i = [...tabs.querySelectorAll('a')].findIndex(a => a.hasAttribute('aria-current')); tabs.style.setProperty('--i', Math.max(i, 0)); tabs.style.setProperty('--on', i < 0 ? 0 : 1); }
   if (!force && shownRoute === id) return;
+  const seq = ++routeSeq;
   cleanupPage();
   shownRoute = id;
-  $('#topTitle').textContent = r.label;
+  // 넘어가는 방향: 메뉴에서 아래(오른쪽) 화면이면 오른쪽에서, 위(왼쪽)면 왼쪽에서 들어와요
+  const order = ROUTES.findIndex(x => x.id === id);
+  const dir = shownOrder == null || force ? 0 : Math.sign(order - shownOrder);
+  shownOrder = order;
+  const title = $('#topTitle');
+  title.textContent = r.label;
+  if (!calm.matches && title.animate) title.animate([{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' });
   document.title = `${r.label} · 봉강초 교무일정`;
+  // 앞 화면은 살짝 흐려지며 빠지고(0.13초), 새 화면이 들어와요
+  const old = $('#content');
+  if (!force && !calm.matches && old.childElementCount) {
+    old.style.setProperty('--dx', `${-dir * 10}px`);
+    old.classList.add('leaving');
+    await new Promise(res => setTimeout(res, 130));
+    if (seq !== routeSeq) return;
+  }
   // 화면마다 새 틀: 앞 화면이 붙인 이벤트(클릭 등)가 남지 않게 해요
-  const old = $('#content'), c = old.cloneNode(false);
+  const c = old.cloneNode(false);
   old.replaceWith(c);
   c.className = `content page-${id}`;
+  c.style.setProperty('--dx', `${dir * 18}px`);
+  if (!force) window.scrollTo({ top: 0 });
   root.dataset.route = id;
   if (r.admin && !S.can(u, 'admin')) {
     c.innerHTML = `<h1 class="page-title">${esc(r.label)}</h1><div class="card" role="alert"><h2>관리자만 볼 수 있어요</h2><p class="muted">권한이 필요하면 관리자 선생님께 말씀해 주세요.</p></div>`;
@@ -278,7 +300,6 @@ async function route(force = false) {
     return;
   }
   if (!r.load) { c.innerHTML = placeholderHtml(r); return; }
-  const seq = ++routeSeq;
   c.innerHTML = '<p class="muted">불러오는 중이에요…</p>';
   try {
     const mount = await r.load();
