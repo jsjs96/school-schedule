@@ -176,6 +176,7 @@ export function mount(el) {
             <span class="hint">빨간 테두리 = 겹침 · 빨간 줄긋기 = 행사로 빠짐 · 회색 = 휴업</span>
           </section>
           <section class="card ms-card"><div class="ms-partner" data-partner></div></section>
+          <section class="card ms-card ms-makeup" aria-labelledby="mkT"><h2 id="mkT">행사로 빠진 수업 <span class="badge-green">보강 도우미</span></h2><div data-makeup></div></section>
         </div>
       </div>`;
     drawOut(w);
@@ -202,6 +203,23 @@ export function mount(el) {
       ? `<div class="tt-list">${mineConf.map(c => { const t = S.ttConflictText(c); return `<div class="tt-li conf"><b>${esc(S.docDateLabel(c.date))} ${c.p}교시 · ${esc(t.head)}</b><span>${esc(t.body)}</span></div>`; }).join('')}</div>
          <span class="hint">저장 전에 상대 선생님과 시간을 맞춰 주세요. 겹쳐도 저장은 돼요.</span>`
       : '<span class="muted small">겹치는 곳이 없어요</span>'}`;
+    drawMakeup(w, chosen);
+  }
+
+  /* 보강 도우미: 행사로 빠진 수업마다 이번 주에 넣을 수 있는 빈 교시(그 학년·선생님이 비어 있는 시간)를 보여 주고, 누르면 그 칸에 넣어요 */
+  function drawMakeup(w, chosen) {
+    const box = $('[data-makeup]', el);
+    if (!box) return;
+    const ids = chosen.map(s => s.id);
+    const drops = w.dropped.filter(l => ids.includes(l.subjectId));
+    if (!drops.length) { box.innerHTML = '<span class="muted small">이번 주에 행사로 빠진 수업이 없어요</span>'; return; }
+    box.innerHTML = `<div class="tt-list">${drops.map(l => {
+      const sub = byId(l.subjectId), slots = S.ttMakeupSlots(w, l, st), ed = canEditSub(sub);
+      const text = `${l.dropGrades.join(',')}${sub?.name || ''}`;
+      return `<div class="tt-li mk"><b>${esc(S.docDateLabel(l.date))} ${l.p}교시 · ${esc(text)}</b><span>${esc(l.dropBy.map(e => e.title).join(', '))}(으)로 빠짐</span>
+        ${slots.length ? `<div class="mk-slots" role="group" aria-label="${esc(text)} 보강 넣을 시간">${slots.slice(0, 10).map(x => `<button type="button" class="mk-slot" data-mk="${esc(l.subjectId)}|${x.d}-${x.p}|${esc(text)}" ${ed ? '' : 'disabled'}>${S.DAYS[x.d]} ${x.p}교시</button>`).join('')}</div>`
+          : '<span class="muted small">이번 주에는 빈 시간이 없어요. 다음 주에 넣어 보세요.</span>'}</div>`;
+    }).join('')}</div><span class="hint">빈 시간 = 그 학년 수업·행사가 없고 선생님도 수업이 없는 ${Math.min(st.allDayPeriods || 6, st.periods.length)}교시까지. 누르면 바뀐 것만 입력 칸에 들어가요(저장을 눌러야 들어가요).</span>`;
   }
 
   const countText = (sub) => { const cnt = S.ttWeeklyCount(draftOf(sub.id)[TD.mem.sem], sub.name); return `주당 ${Object.keys(cnt).length ? Object.entries(cnt).map(([g, n]) => `${g}학년 ${n}시간`).join(' · ') : '없음'}`; };
@@ -349,6 +367,17 @@ export function mount(el) {
     const sm = t.closest('[data-sem]');
     if (sm) { TD.mem.sem = sm.dataset.sem; drawBase(); showErrs(); return; }
     if (t.closest('[data-copy]')) { editable().forEach(s => { const d = draftOf(s.id); d.sem2 = { ...d.sem1 }; }); drawBase(); markDirty(); U.toast('1학기 기초시간표를 가져왔어요. 저장을 눌러야 들어가요.'); return; }
+    const mk = t.closest('[data-mk]');
+    if (mk) {
+      const [sid, k, text] = mk.dataset.mk.split('|');
+      const d = draftOf(sid);
+      if (String(d.cells[k] || '').trim()) { U.toast('그 칸에는 이미 입력이 있어요.'); return; }
+      d.cells[k] = text;
+      drawWeek(); showErrs(); markDirty();
+      const [dd, p] = k.split('-').map(Number);
+      U.toast(`${S.DAYS[dd]} ${p}교시에 ${text}을(를) 넣었어요. 저장을 눌러야 들어가요.`);
+      return;
+    }
     if (t.closest('[data-save]')) save();
   });
 
@@ -370,6 +399,7 @@ export function mount(el) {
         delete drafts[sub.id];
       } catch (x) { console.error(x); failed.push([sub.name, x]); }
     }
+    if (done.length) window.dispatchEvent(new Event('hours-changed'));
     if (failed.length) U.toast(`${failed.map(f => f[0]).join(', ')}: ${errText(failed[0][1])}`);
     else U.toast(done.length ? (targets.length > 1 ? `저장했어요 (${done.join(', ')}).` : '저장했어요.') : '바뀐 내용이 없어요.');
     btn.disabled = false;

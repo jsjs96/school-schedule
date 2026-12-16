@@ -52,6 +52,7 @@ export function mount(el) {
       <span class="cal-title small" data-title aria-live="polite"></span>
       <button type="button" class="icon-btn" data-nav="1" aria-label="다음 주">${U.svg(U.ICON.next, 20)}</button>
     </div>
+    <button type="button" class="btn btn-sm print-btn" data-print="portrait" aria-label="인쇄">인쇄</button>
   </header>
   <div class="wp">
     <section class="card wp-doc" aria-labelledby="wpT">

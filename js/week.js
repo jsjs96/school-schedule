@@ -14,7 +14,7 @@ const NOTICE_DAYS = 7;          // 이 기간 안의 변경·삭제를 알림 �
 const md = (s) => `${+s.slice(5, 7)}/${+s.slice(8, 10)}`;
 
 /* "1학기 2주" / 방학이면 "방학", 학년도 밖이면 빈 글자 */
-function semText(monday, settings) {
+export function semText(monday, settings) {
   if (!settings.firstMonday || monday < S.mondayOf(settings.firstMonday)) return '';
   if (S.inVacation(monday, settings) && S.inVacation(S.addDays(monday, 4), settings)) return '방학';
   const { semester, week } = S.semesterWeek(monday, settings);

@@ -12,6 +12,7 @@ const wide = window.matchMedia('(min-width: 900px)');
 /* ---------- 화면 목록 ---------- */
 // side: PC 왼쪽 메뉴 / tab: 휴대폰 아래 탭 / admin: 관리자만 / step: 몇 단계에서 만드는지 / load: 화면 모듈
 const ROUTES = [
+  { id: 'home', label: '브리핑', side: true, tab: '브리핑', load: async () => (await import(`./briefing.js?v=${V}`)).mount },
   { id: 'calendar', label: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
   { id: 'week', label: '이번 주 일정', tab: '일정', load: async () => (await import(`./week.js?v=${V}`)).mount },
   { id: 'timetable', label: '시간표 대조', side: true, load: async () => (await import(`./timetable.js?v=${V}`)).mount },
@@ -19,12 +20,13 @@ const ROUTES = [
   { id: 'rooms', label: '특별실 활용', side: true, load: async () => (await import(`./rooms.js?v=${V}`)).mount },
   { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', load: async () => (await import(`./weekly.js?v=${V}`)).mount },
   { id: 'duty', label: '근무상황', side: true, tab: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },
+  { id: 'search', label: '일정 찾기', side: true, load: async () => (await import(`./search.js?v=${V}`)).mount },
   { id: 'mine', label: '내가 등록한 일정', side: true, load: async () => (await import(`./lists.js?v=${V}`)).mountMine },
   { id: 'admin', label: '관리자', side: true, admin: true, load: async () => (await import(`./admin.js?v=${V}`)).mount },
   { id: 'more', label: '더보기', tab: '더보기' }
 ];
 const routeOf = (id) => ROUTES.find(r => r.id === id);
-const defaultRoute = () => (wide.matches ? 'calendar' : 'week');   // 첫 화면: 기기에 따라 자동
+const defaultRoute = () => 'home';   // 첫 화면: 브리핑 (2026-12-16 사용자 요청, 홈 화면처럼)
 
 let forcePw = false;            // 초기 비밀번호면 바꾸기 전까지 닫을 수 없음
 let unmount = null;             // 지금 화면 정리 함수
@@ -191,6 +193,7 @@ function renderShell() {
   bindInstall(root);
   drawRecent(); drawNotice();
   route(true);
+  setTimeout(loadHoursWarn, 1500);
 }
 
 /* 사이드바 "최근 변경": 가장 최근에 고친 일정 하나 */
@@ -203,6 +206,13 @@ function drawRecent() {
   box.innerHTML = `<span class="small">최근 변경</span><span class="txt">${esc(r.summary)}</span><span class="small">${esc(r.byName)} · ${esc(U.whenText(r.at))}</span>`;
 }
 
+/* 내 과목 시수 경고 (alerts.js). 로그인 뒤 한 번 구하고, 시간표를 저장하면 다시 구해요 */
+let hoursWarn = [], hoursText = '';
+function loadHoursWarn() {
+  import(`./alerts.js?v=${V}`).then(async (m) => { hoursWarn = await m.myHoursWarnings(A.getUser()); hoursText = m.warningText(hoursWarn); drawNotice(); }).catch(e => console.warn(e));
+}
+window.addEventListener('hours-changed', () => import(`./alerts.js?v=${V}`).then(m => { m.clearHoursCache(); loadHoursWarn(); }));
+
 function drawNotice() {
   const slot = $('[data-notice]');
   if (!slot) return;
@@ -210,9 +220,27 @@ function drawNotice() {
     navigator.onLine ? '' : '<div class="msg msg-offline" role="status">인터넷 연결이 끊겼어요. 보던 일정은 그대로 볼 수 있고, 저장한 내용은 연결되면 올라가요.</div>',
     store.state.settingsMissing && S.can(A.getUser(), 'admin')
       ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : '',
+    hoursWarn.length && !['#home', '#mysubject', ''].includes(location.hash)
+      ? `<div class="msg msg-notice" role="status">${esc(hoursText)} · <a href="#mysubject">내 과목 시간표</a></div>` : '',
     store.state.docChanges && S.can(A.getUser(), 'holiday.edit') && location.hash !== '#weekly'
       ? `<div class="msg msg-notice" role="status">문서에서 바뀐 것 ${store.state.docChanges}건 · <a href="#weekly">확인하기</a></div>` : ''
   ].join('');
+}
+
+/* ---------- 인쇄 ---------- */
+/* orient: 'landscape'(달력·시간표·근무상황) | 'portrait'(주간계획·찾기). 인쇄 머리에 학교·화면 이름·날짜를 넣어요 */
+function printPage(orient) {
+  const style = document.createElement('style');
+  style.textContent = `@page { size: A4 ${orient === 'landscape' ? 'landscape' : 'portrait'}; margin: 10mm; }`;
+  document.head.appendChild(style);
+  const c = $('#content');
+  const head = document.createElement('div');
+  head.className = 'print-head';
+  head.textContent = `${store.settingsOrDefault().schoolName || '봉강초등학교'} · ${$('#topTitle')?.textContent || ''} · ${U.todayYmd()} 인쇄`;
+  c?.prepend(head);
+  const done = () => { style.remove(); head.remove(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  window.print();
 }
 
 /* ---------- 앱 설치 (PWA) ---------- */
@@ -366,6 +394,8 @@ if (!FB.configured) {
     <div class="msg msg-err">firebase-config.js에 설정값이 아직 없어요.</div></div></main>`;
 } else {
   window.addEventListener('hashchange', () => { route(); drawNotice(); });
+  // 인쇄 단추 (어느 화면이든 data-print): 가로/세로 A4로 그 화면만 깔끔하게 뽑아요
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-print]'); if (b) printPage(b.dataset.print); });
   window.addEventListener('online', drawNotice);
   window.addEventListener('offline', drawNotice);
   wide.addEventListener('change', () => { if (!location.hash) route(); });

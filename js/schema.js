@@ -1072,3 +1072,66 @@ export function docStateFrom(result, on) {
   if (!result) return 'error';
   return result === 'done' ? 'done' : result === 'skip' ? null : 'error';
 }
+
+/* =================== 추가 기능 (v14): 찾기·복사·작년 가져오기·보강 도우미 =================== */
+
+/* 일정 찾기: 낱말마다(띄어쓰기로 나눔) 제목·장소·대상·담당·등록자·메모·부서·대상자 중 어디엔가 들어 있으면 */
+export function searchText(ev, rooms = []) {
+  return [ev.title, placeLabel(ev.place, rooms), ev.target, ev.owner, ev.createdByName, ev.memo, ev.dept, ev.dutyStaffName, ev.dutyType, ev.holidayType, gradesLabel(ev.grades)]
+    .filter(Boolean).join(' ').toLowerCase().replace(/\s+/g, ' ');
+}
+export function searchEvents(list, query, rooms = []) {
+  const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [...list];
+  return list.filter(ev => { const t = searchText(ev, rooms); const tc = t.replace(/\s/g, ''); return words.every(w => t.includes(w) || tc.includes(w)); });
+}
+
+/* 학년도 범위: 3/1 ~ 다음 해 2월 끝 */
+export const schoolYearRange = (year) => ({ from: `${year}-03-01`, to: addDays(`${year + 1}-03-01`, -1) });
+
+/* 다른 해로 옮길 날짜: years년 뒤 같은 달·날에서 가장 가까운 같은 요일 (예: 2026-03-04(수) → 2027-03-03(수)) */
+export function shiftYearSameWeekday(date, years = 1) {
+  const y = +date.slice(0, 4) + years, md = date.slice(5);
+  let target = `${y}-${md}`;
+  if (!isValidYmd(target)) target = addDays(`${y}-03-01`, -1);      // 2/29 → 2/28
+  let diff = (weekday(date) - weekday(target) + 7) % 7;
+  if (diff > 3) diff -= 7;
+  return addDays(target, diff);
+}
+
+/* 일정 복사용 내용 (id·등록자·문서 상태는 빼요). 새 일정 입력 창(draft)에 넣어요 */
+export function copyDraft(ev, date = ev.date) {
+  const keys = ['kind', 'title', 'time', 'grades', 'target', 'owner', 'classImpact', 'place', 'scope', 'dept', 'dutyType', 'dutyStaffId', 'dutyStaffName', 'holidayType', 'docSync', 'memo'];
+  const out = { date };
+  for (const k of keys) if (ev[k] !== undefined) out[k] = JSON.parse(JSON.stringify(ev[k]));
+  return out;
+}
+
+/* 보강 도우미: 행사로 빠진 수업 하나(lesson)를 그 주에 넣을 수 있는 빈 교시들.
+   w = ttWeek 결과(저장 전 입력 포함), 그날 쉬는 날 아님, 빠진 학년이 그 시간에 수업·행사가 없음,
+   그 과목 선생님(없으면 그 과목)이 그 시간에 수업이 없음. 하루 교시는 settings.allDayPeriods(기본 6)까지만 */
+export function ttMakeupSlots(w, lesson, settings) {
+  const grades = lesson.dropGrades || [];
+  const maxP = Math.min(settings.allDayPeriods || 6, (settings.periods || []).length);
+  const out = [];
+  for (let d = 0; d < 5; d++) {
+    if (w.off[d]) continue;
+    for (let p = 1; p <= maxP; p++) {
+      if (d === lesson.d && p === lesson.p) continue;
+      const cell = w.cells[cellKey(d, p)];
+      if (!cell) continue;
+      const live = cell.lessons.filter(l => !l.closed && l.liveGrades.length);
+      if (live.some(l => l.grades.some(g => grades.includes(g)))) continue;
+      if (cell.events.some(e => (e.grades || []).some(g => grades.includes(g)))) continue;
+      if (live.some(l => lesson.teacherId ? l.teacherId === lesson.teacherId : l.subjectId === lesson.subjectId)) continue;
+      out.push({ d, p, date: w.dates[d] });
+    }
+  }
+  return out;
+}
+
+/* 시수 경고: ttHours 결과 중 초과·부족만 → [{ grade, status, total, target, done }] */
+export function ttHoursWarnings(hours) {
+  return Object.entries(hours || {}).filter(([, x]) => x.status === 'over' || x.status === 'short')
+    .map(([g, x]) => ({ grade: +g, status: x.status, total: x.total, target: x.target, done: x.done }));
+}

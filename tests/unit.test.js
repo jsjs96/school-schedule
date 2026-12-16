@@ -453,3 +453,40 @@ test('수업 장소: @특별실, 과목 기본 장소, 특별실 예약 모양, 
   const w = S.ttWeek({ settings: st, subjects: st.subjects, bases, bookings: [{ id: 'x', roomId: 'r2', roomName: '강당', date: dates[1], p1: 1, p2: 2, title: '학부모 총회' }], week: 2, rooms });
   assert.deepEqual(w.conflicts.map(c => S.ttConflictText(c)), [{ head: '강당 특별실 겹침', body: '학부모 총회 ↔ 5과학 수업' }]);
 });
+
+test('v14: 찾기, 다른 해 같은 요일, 복사, 보강 빈 시간, 시수 경고', () => {
+  const rooms = [{ id: 'hall', name: '강당' }];
+  const E = (o) => ({ ...S.normalizeEvent({ date: '2027-03-09', ...o }), id: o.id, createdByName: o.by || '' });
+  const list = [
+    E({ id: 'a', title: '봄 운동회', place: { type: 'room', roomId: 'hall' }, grades: [1, 2, 3, 4, 5, 6], by: '김공선' }),
+    E({ id: 'b', title: '학부모 총회', target: '학부모', by: '박서윤' }),
+    E({ id: 'c', kind: 'duty', dutyStaffName: '최지상', dutyType: '출장', memo: '교육청' })
+  ];
+  assert.deepEqual(S.searchEvents(list, '운동회 강당', rooms).map(e => e.id), ['a']);
+  assert.deepEqual(S.searchEvents(list, '학부모').map(e => e.id), ['b']);
+  assert.deepEqual(S.searchEvents(list, '김공선').map(e => e.id), ['a']);
+  assert.deepEqual(S.searchEvents(list, '최지상 출장').map(e => e.id), ['c']);
+  assert.deepEqual(S.searchEvents(list, '봄운동회').map(e => e.id), ['a']);
+  assert.equal(S.searchEvents(list, '').length, 3);
+  assert.deepEqual(S.schoolYearRange(2027), { from: '2027-03-01', to: '2028-02-29' });
+  assert.equal(S.shiftYearSameWeekday('2026-03-04', 1), '2027-03-03');       // 수 → 수
+  assert.equal(S.weekday(S.shiftYearSameWeekday('2026-12-25', 1)), S.weekday('2026-12-25'));
+  const cp = S.copyDraft({ ...list[0], docState: { weekly: 'done' }, createdBy: 'x', groupId: 'g' }, '2027-04-01');
+  assert.equal(cp.date, '2027-04-01'); assert.equal(cp.title, '봄 운동회');
+  assert.ok(!('id' in cp) && !('docState' in cp) && !('createdBy' in cp) && !('groupId' in cp));
+  // 보강: 3학년 과학이 수 3교시에 행사로 빠짐 → 3학년·과학 선생님이 빈 시간
+  const st = S.defaultSettings(2027);
+  st.subjects = [{ id: 'sci', name: '과학', teacherId: 't1' }, { id: 'pe', name: '체육', teacherId: 't2' }];
+  const bases = { sci: { sem1: { '2-3': '3과학', '0-1': '4과학' } }, pe: { sem1: { '0-2': '3체육' } } };
+  const ev = { ...S.normalizeEvent({ title: '생존수영', date: '2027-03-10', grades: [3], classImpact: 'drop', time: { type: 'period', p1: 3, p2: 4 } }), id: 'e1' };
+  const w = S.ttWeek({ settings: st, subjects: st.subjects, bases, events: [ev], week: 2 });
+  assert.equal(w.dropped.length, 1);
+  const slots = S.ttMakeupSlots(w, w.dropped[0], st).map(x => `${x.d}-${x.p}`);
+  assert.ok(!slots.includes('0-1'), '과학 선생님 수업 중');
+  assert.ok(!slots.includes('0-2'), '3학년 체육 중');
+  assert.ok(!slots.includes('2-3') && !slots.includes('2-4'), '행사 시간');
+  assert.ok(slots.includes('1-1') && slots.includes('4-6'));
+  assert.ok(!slots.some(k => +k.split('-')[1] > 6), '6교시까지만');
+  assert.deepEqual(S.ttHoursWarnings({ 3: { status: 'short', total: 58, target: 60, done: 2 }, 4: { status: 'ok' }, 5: { status: 'over', total: 40, target: 34, done: 1 }, 6: { status: 'none' } }),
+    [{ grade: 3, status: 'short', total: 58, target: 60, done: 2 }, { grade: 5, status: 'over', total: 40, target: 34, done: 1 }]);
+});

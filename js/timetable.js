@@ -45,6 +45,7 @@ export function mount(el) {
       <button type="button" class="btn btn-sm" data-this>이번 주</button>
     </div>
     <span class="hint" data-sub></span>
+    <button type="button" class="btn btn-sm print-btn" data-print="landscape" aria-label="인쇄">인쇄</button>
     <a class="btn btn-green" href="#mysubject" data-mine-link>내 과목 바뀐 것 입력</a>
   </header>
   <div class="tt-bar">

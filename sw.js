@@ -8,7 +8,7 @@ const V = new URL(self.location.href).searchParams.get('v') || '0';
 const CACHE = `bonggang-v${V}`;
 
 // 처음 설치할 때 미리 받아 둘 파일. 새 js 파일을 만들면 여기에도 넣어 주세요(안 넣어도 한 번 열면 저장돼요).
-const JS = ['app', 'schema', 'firebase', 'auth', 'ui', 'store', 'week', 'calendar', 'cards', 'form', 'events', 'lists', 'admin', 'admin-data', 'admin-school', 'rooms', 'bookings', 'timetable', 'mysubject', 'timetable-data', 'docsync', 'weekly'];
+const JS = ['app', 'schema', 'firebase', 'auth', 'ui', 'store', 'week', 'calendar', 'cards', 'form', 'events', 'lists', 'admin', 'admin-data', 'admin-school', 'rooms', 'bookings', 'timetable', 'mysubject', 'timetable-data', 'docsync', 'weekly', 'briefing', 'search', 'alerts'];
 const CORE = [
   './', './index.html', './manifest.webmanifest',
   `./css/app.css?v=${V}`, `./firebase-config.js?v=${V}`,

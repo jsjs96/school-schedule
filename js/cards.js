@@ -46,6 +46,7 @@ export function cardHtml(ev, { showDate = false } = {}) {
   ].filter(Boolean).join(' · ');
   const changed = changedText(ev);
   const editable = S.can(user, 'event.edit', ev);
+  const canCopy = ev.kind === 'holiday' ? S.can(user, 'holiday.edit') : S.can(user, 'event.create');
   return `<article class="ev-card" data-ev="${esc(ev.id)}">
     <div class="ev-top">
       <span class="badge" style="background:${bg};color:${fg}">${S.SCOPE_KEY_LABEL[key]}</span>
@@ -59,6 +60,7 @@ export function cardHtml(ev, { showDate = false } = {}) {
       ${editable ? `<button type="button" class="btn btn-sm btn-outline-green" data-act="edit">수정</button>
         <button type="button" class="btn btn-sm btn-danger-text" data-act="delete">삭제</button>`
       : `<span class="lock">${ev.kind === 'holiday' ? '편집 권한자만 수정할 수 있어요' : '작성자와 편집 권한자만 수정할 수 있어요'}</span>`}
+      ${canCopy ? '<button type="button" class="btn btn-sm btn-ghost" data-act="copy" title="같은 내용으로 새 일정 만들기">복사</button>' : ''}
       <button type="button" class="btn btn-sm btn-ghost" data-act="history" aria-expanded="false">변경 이력</button>
     </div>
     <ol class="ev-history" hidden></ol>
@@ -76,6 +78,8 @@ export function bindCards(container, lookup) {
     const act = btn.dataset.act;
     if (act === 'edit') {
       await FORM.openEventForm({ event: ev });
+    } else if (act === 'copy') {
+      await FORM.openEventForm({ draft: S.copyDraft(ev) });
     } else if (act === 'delete') {
       await confirmDelete(ev);
     } else if (act === 'history') {
