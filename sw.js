@@ -2,6 +2,7 @@
    - index.html 이 sw.js?v=버전 으로 등록해요. CACHE 이름에 그 버전이 들어가요.
      index.html 의 APP_V 만 올리면 새 캐시를 만들고 옛 캐시는 지워요.
    - 첫 화면(index.html)은 인터넷 먼저(새 버전을 바로 받게), 안 되면 저장해 둔 것.
+     GitHub Pages는 브라우저가 10분 동안 옛 index.html을 쓰게 하므로, 늘 서버에 바뀌었는지 물어봐요(no-cache).
    - ?v= 가 붙은 파일, Firebase SDK, 글꼴은 저장해 둔 것 먼저(주소가 바뀌지 않으면 내용도 같아요).
    - 일정 데이터(Firestore)는 여기서 건드리지 않아요. Firebase가 기기에 따로 저장해요. */
 const V = new URL(self.location.href).searchParams.get('v') || '0';
@@ -40,6 +41,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const u = new URL(req.url);
   const same = u.origin === self.location.origin;
+  if (same && u.searchParams.has('check')) return;      // 새 버전 확인(app.js)은 저장하지 않고 그대로 인터넷으로
 
   if (req.mode === 'navigate' || (same && /\/(index\.html)?$/.test(u.pathname))) {
     if (same && u.pathname.endsWith('/setup.html')) return;             // 초기 설정은 늘 인터넷으로
@@ -55,7 +57,8 @@ self.addEventListener('fetch', (e) => {
 async function networkFirst(req) {
   const c = await caches.open(CACHE);
   try {
-    const res = await fetch(req);
+    let res = await fetch(req.url, { cache: 'no-cache', credentials: 'same-origin' });
+    if (res.redirected) res = await fetch(req);           // 옮겨진 주소는 브라우저가 직접 따라가게
     if (res.ok) c.put('./index.html', res.clone());
     return res;
   } catch (x) {

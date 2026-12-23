@@ -441,6 +441,26 @@ if (!FB.configured) {
 if ('serviceWorker' in navigator && !new URLSearchParams(location.search).has('emu')) {
   navigator.serviceWorker.register(`./sw.js?v=${V}`).catch(e => console.warn('서비스 워커 등록 실패', e));
   verifyCache();
+  setTimeout(checkVersion, 5000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkVersion(); });
+}
+
+/* 새 버전 확인: 열고 나서 한 번, 그리고 켜 둔 앱으로 돌아올 때마다(1분에 한 번까지).
+   입력하던 내용이 사라지지 않게 저절로 새로고침하지 않고 "지금 바꾸기"를 보여 줘요. */
+let checkedAt = 0;
+async function checkVersion() {
+  if (Date.now() - checkedAt < 60000 || document.querySelector('.upd-bar')) return;
+  checkedAt = Date.now();
+  try {
+    const res = await fetch(`./index.html?check=${checkedAt}`, { cache: 'no-store' });
+    const next = res.ok ? +((await res.text()).match(/APP_V = '(\d+)'/)?.[1] || 0) : 0;
+    if (!(next > +V)) return;
+    const bar = document.createElement('div');
+    bar.className = 'upd-bar'; bar.setAttribute('role', 'status');
+    bar.innerHTML = '<span>새 버전이 있어요. 입력하던 것은 저장하고 눌러 주세요.</span><button type="button" class="btn btn-sm" data-upd>지금 바꾸기</button><button type="button" class="link-btn" data-later>나중에</button>';
+    bar.addEventListener('click', (e) => { if (e.target.closest('[data-upd]')) location.reload(); else if (e.target.closest('[data-later]')) bar.remove(); });
+    document.body.appendChild(bar);
+  } catch (e) { /* 인터넷이 끊겼으면 다음에 다시 봐요 */ }
 }
 
 /* 저장해 둔 파일 확인 (버전마다 한 번, 연 지 2분 뒤).
