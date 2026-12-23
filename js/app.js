@@ -1,32 +1,46 @@
 /* 봉강초 교무일정 — 앱 틀: 로그인, 비밀번호 바꾸기, 메뉴, 화면 이동, 권한 확인
    각 화면은 mount(el) → 정리 함수 를 돌려주는 모듈이에요. 아직 없는 화면은 자리만 보여 줘요. */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
-const [S, FB, A, U, store] = await Promise.all([
+const [S, FB, A, U, store, P] = await Promise.all([
   import(`./schema.js?v=${V}`), import(`./firebase.js?v=${V}`), import(`./auth.js?v=${V}`),
-  import(`./ui.js?v=${V}`), import(`./store.js?v=${V}`)
+  import(`./ui.js?v=${V}`), import(`./store.js?v=${V}`), import(`./prefs.js?v=${V}`)
 ]);
 const { $, $$, esc } = U;
 const root = $('#root');
 const wide = window.matchMedia('(min-width: 900px)');
 
 /* ---------- 화면 목록 ---------- */
-// side: PC 왼쪽 메뉴 / tab: 휴대폰 아래 탭 / admin: 관리자만 / step: 몇 단계에서 만드는지 / load: 화면 모듈
+// side: PC 왼쪽 메뉴 / short: 휴대폰 아래 메뉴에 둘 수 있는 화면의 짧은 이름(고르기는 화면 설정, prefs.js) / admin: 관리자만 / step: 몇 단계에서 만드는지 / load: 화면 모듈
 const ROUTES = [
-  { id: 'home', label: '홈', side: true, tab: '홈', load: async () => (await import(`./briefing.js?v=${V}`)).mount },
-  { id: 'calendar', label: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
-  { id: 'week', label: '이번 주 일정', tab: '일정', load: async () => (await import(`./week.js?v=${V}`)).mount },
-  { id: 'timetable', label: '시간표 대조', side: true, load: async () => (await import(`./timetable.js?v=${V}`)).mount },
-  { id: 'mysubject', label: '내 과목 시간표', side: true, sub: true, load: async () => (await import(`./mysubject.js?v=${V}`)).mount },
-  { id: 'rooms', label: '특별실 활용', side: true, load: async () => (await import(`./rooms.js?v=${V}`)).mount },
-  { id: 'weekly', label: '주간 교육활동 계획', side: true, tab: '주간계획', load: async () => (await import(`./weekly.js?v=${V}`)).mount },
-  { id: 'duty', label: '근무상황', side: true, tab: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },
-  { id: 'search', label: '일정 찾기', side: true, load: async () => (await import(`./search.js?v=${V}`)).mount },
+  { id: 'home', label: '홈', side: true, load: async () => (await import(`./briefing.js?v=${V}`)).mount },
+  { id: 'calendar', label: '달력', short: '달력', side: true, load: async () => (await import(`./calendar.js?v=${V}`)).mount },
+  { id: 'week', label: '이번 주 일정', short: '일정', load: async () => (await import(`./week.js?v=${V}`)).mount },
+  { id: 'timetable', label: '시간표 대조', short: '시간표', side: true, load: async () => (await import(`./timetable.js?v=${V}`)).mount },
+  { id: 'mysubject', label: '내 과목 시간표', short: '내 과목', side: true, sub: true, load: async () => (await import(`./mysubject.js?v=${V}`)).mount },
+  { id: 'rooms', label: '특별실 활용', short: '특별실', side: true, load: async () => (await import(`./rooms.js?v=${V}`)).mount },
+  { id: 'weekly', label: '주간 교육활동 계획', side: true, short: '주간계획', load: async () => (await import(`./weekly.js?v=${V}`)).mount },
+  { id: 'duty', label: '근무상황', side: true, short: '근무상황', load: async () => (await import(`./lists.js?v=${V}`)).mountDuty },
+  { id: 'search', label: '일정 찾기', short: '찾기', side: true, load: async () => (await import(`./search.js?v=${V}`)).mount },
   { id: 'mine', label: '내가 등록한 일정', side: true, load: async () => (await import(`./lists.js?v=${V}`)).mountMine },
   { id: 'admin', label: '관리자', side: true, admin: true, load: async () => (await import(`./admin.js?v=${V}`)).mount },
-  { id: 'more', label: '더보기', tab: '더보기' }
+  { id: 'more', label: '더보기' }
 ];
 const routeOf = (id) => ROUTES.find(r => r.id === id);
-const defaultRoute = () => 'home';   // 첫 화면: 홈(브리핑) (2026-12-16 사용자 요청, 홈 화면처럼)
+const PICKS = ROUTES.filter(r => r.short).map(r => r.id);
+const defaultRoute = () => P.get(PICKS).first;   // 첫 화면: 홈이 기본, 화면 설정에서 바꿀 수 있어요
+/* 휴대폰 아래 메뉴 다섯 칸: 홈 · 고른 세 칸 · 더보기 */
+const tabIds = () => ['home', ...P.get(PICKS).tabs, 'more'];
+const tabsHtml = () => tabIds().map(id => { const t = routeOf(id).short || routeOf(id).label; return `<a href="#${id}" data-route="${id}">${U.svg(U.ICON[t])}${esc(t)}</a>`; }).join('');
+function openPrefs() {
+  P.openPrefs({
+    options: ROUTES.filter(r => r.short).map(r => [r.id, r.short]), phone: !wide.matches,
+    onChange: (p, kind) => {
+      if (kind !== 'tab') return;
+      $('.tabs', root).innerHTML = tabsHtml(); markTabs();
+      if (shownRoute === 'more') drawMore($('#content'), A.getUser());
+    }
+  });
+}
 
 let forcePw = false;            // 초기 비밀번호면 바꾸기 전까지 닫을 수 없음
 let unmount = null;             // 지금 화면 정리 함수
@@ -174,6 +188,7 @@ function renderShell() {
         </div>
         <button type="button" class="side-install" data-act="install" hidden>${U.svg(DL_ICON, 18)}앱으로 설치하기</button>
         <div class="me-actions">
+          <button type="button" data-act="prefs">화면 설정</button>
           <button type="button" data-act="pw">비밀번호</button>
           <button type="button" data-act="logout">로그아웃</button>
         </div>
@@ -185,9 +200,10 @@ function renderShell() {
       <main class="content" id="content" tabindex="-1"></main>
     </div>
     <nav class="tabs" aria-label="아래 메뉴">
-      ${ROUTES.filter(r => r.tab).map(r => `<a href="#${r.id}" data-route="${r.id}">${U.svg(U.ICON[r.tab])}${esc(r.tab)}</a>`).join('')}
+      ${tabsHtml()}
     </nav>
   </div>`;
+  root.querySelectorAll('[data-act="prefs"]').forEach(b => b.addEventListener('click', openPrefs));
   root.querySelectorAll('[data-act="pw"]').forEach(b => b.addEventListener('click', () => openPwModal(false)));
   root.querySelectorAll('[data-act="logout"]').forEach(b => b.addEventListener('click', doLogout));
   bindInstall(root);
@@ -220,9 +236,9 @@ function drawNotice() {
     navigator.onLine ? '' : '<div class="msg msg-offline" role="status">인터넷 연결이 끊겼어요. 보던 일정은 그대로 볼 수 있고, 저장한 내용은 연결되면 올라가요.</div>',
     store.state.settingsMissing && S.can(A.getUser(), 'admin')
       ? `<div class="msg msg-notice" role="status">학교 설정이 아직 없어요. <a href="setup.html">초기 설정 화면</a>에서 먼저 넣어 주세요.</div>` : '',
-    hoursWarn.length && !['#home', '#mysubject', ''].includes(location.hash)
+    hoursWarn.length && !['home', 'mysubject'].includes(currentRouteId())
       ? `<div class="msg msg-notice" role="status">${esc(hoursText)} · <a href="#mysubject">내 과목 시간표</a></div>` : '',
-    store.state.docChanges && S.can(A.getUser(), 'holiday.edit') && location.hash !== '#weekly'
+    store.state.docChanges && S.can(A.getUser(), 'holiday.edit') && currentRouteId() !== 'weekly'
       ? `<div class="msg msg-notice" role="status">문서에서 바뀐 것 ${store.state.docChanges}건 · <a href="#weekly">확인하기</a></div>` : ''
   ].join('');
 }
@@ -276,19 +292,25 @@ function currentRouteId() {
 }
 function cleanupPage() { try { unmount?.(); } catch (e) { console.error(e); } unmount = null; shownRoute = null; }
 
+/* 지금 화면의 메뉴 표시 (PC 왼쪽 메뉴 · 휴대폰 아래 막대) */
+function markTabs() {
+  const id = currentRouteId(), inTabs = tabIds().includes(id);
+  root.querySelectorAll('[data-route]').forEach(a => {
+    const on = a.dataset.route === id || (a.dataset.route === 'more' && !inTabs && !wide.matches);
+    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+  });
+  // 휴대폰 아래 막대: 고른 칸 뒤의 둥근 표시가 미끄러져 옮겨 가요
+  const tabs = root.querySelector('.tabs');
+  if (tabs) { const i = [...tabs.querySelectorAll('a')].findIndex(a => a.hasAttribute('aria-current')); tabs.style.setProperty('--i', Math.max(i, 0)); tabs.style.setProperty('--on', i < 0 ? 0 : 1); }
+}
+
 let routeSeq = 0;
 async function route(force = false) {
   const u = A.getUser();
   if (!u || !$('#content')) return;
   const id = currentRouteId();
   const r = routeOf(id);
-  root.querySelectorAll('[data-route]').forEach(a => {
-    const on = a.dataset.route === id || (a.dataset.route === 'more' && !r.tab && !wide.matches);
-    on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
-  });
-  // 휴대폰 아래 막대: 고른 칸 뒤의 둥근 표시가 미끄러져 옮겨 가요
-  const tabs = root.querySelector('.tabs');
-  if (tabs) { const i = [...tabs.querySelectorAll('a')].findIndex(a => a.hasAttribute('aria-current')); tabs.style.setProperty('--i', Math.max(i, 0)); tabs.style.setProperty('--on', i < 0 ? 0 : 1); }
+  markTabs();
   if (!force && shownRoute === id) return;
   const seq = ++routeSeq;
   cleanupPage();
@@ -321,10 +343,7 @@ async function route(force = false) {
     return;
   }
   if (id === 'more') {
-    c.innerHTML = moreHtml(u);
-    c.querySelector('[data-act="pw"]').addEventListener('click', () => openPwModal(false));
-    c.querySelector('[data-act="logout"]').addEventListener('click', doLogout);
-    bindInstall(c);
+    drawMore(c, u);
     return;
   }
   if (!r.load) { c.innerHTML = placeholderHtml(r); return; }
@@ -345,8 +364,15 @@ function placeholderHtml(r) {
   <div class="card"><h2>${r.step}단계에서 만들어요</h2><p class="muted" style="margin:0">${esc(r.desc)}</p></div>`;
 }
 
+function drawMore(c, u) {
+  c.innerHTML = moreHtml(u);
+  c.querySelector('[data-act="prefs"]').addEventListener('click', openPrefs);
+  c.querySelector('[data-act="pw"]').addEventListener('click', () => openPwModal(false));
+  c.querySelector('[data-act="logout"]').addEventListener('click', doLogout);
+  bindInstall(c);
+}
 function moreHtml(u) {
-  const items = ROUTES.filter(r => r.id !== 'more' && !r.tab && (!r.admin || S.can(u, 'admin')));
+  const items = ROUTES.filter(r => !tabIds().includes(r.id) && (!r.admin || S.can(u, 'admin')));
   return `<h1 class="page-title">더보기</h1>
   <div class="more-list">
     <div class="more-me">
@@ -356,6 +382,7 @@ function moreHtml(u) {
     ${items.map(r => `<a href="#${r.id}">${esc(r.label)}<span aria-hidden="true" class="muted">›</span></a>`).join('')}
   </div>
   <div class="more-list">
+    <button type="button" data-act="prefs">화면 설정 (글자 크기·아래 메뉴·첫 화면)</button>
     <button type="button" data-act="install" hidden>앱으로 설치하기 (홈 화면에 추가)</button>
     <button type="button" data-act="pw">비밀번호 바꾸기</button>
     <button type="button" data-act="logout">로그아웃</button>

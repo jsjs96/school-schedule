@@ -34,7 +34,9 @@ export function mount(el) {
       <h1 class="cal-title" data-title aria-live="polite"></h1>
       <button type="button" class="icon-btn" data-nav="1" aria-label="다음 달">${U.svg(U.ICON.next, 20)}</button>
       <button type="button" class="btn btn-sm" data-today>오늘</button>
+      <button type="button" class="btn btn-sm phone-only" data-tools-btn aria-expanded="false" aria-controls="calTools">보기</button>
     </div>
+    <div class="cal-tools" id="calTools" data-tools>
     <div class="seg-btns" role="group" aria-label="보기 방식">
       <button type="button" data-view="month">월</button>
       <button type="button" data-view="list">목록</button>
@@ -44,7 +46,8 @@ export function mount(el) {
     </div>
     <button type="button" class="btn btn-sm print-btn" data-print="landscape" aria-label="인쇄">인쇄</button>
     <a class="btn btn-sm doc-link" data-doclink target="_blank" rel="noopener" hidden>월간계획 문서 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg><span class="sr">(새 창)</span></a>
-    <button type="button" class="btn btn-primary" data-add>+ 일정 추가</button>
+    </div>
+    <button type="button" class="btn btn-primary cal-add" data-add>+ 일정 추가</button>
   </header>
   <div class="cal-body">
     <section class="cal-grid-wrap" aria-label="월간 달력" data-month>
@@ -53,7 +56,8 @@ export function mount(el) {
     </section>
     <section class="cal-list" aria-label="이 달 일정 목록" data-list hidden></section>
     <aside class="cal-side" aria-label="선택한 날 일정" data-side></aside>
-  </div>`;
+  </div>
+  <button type="button" class="fab phone-only" data-add aria-label="일정 추가">${U.svg('<path d="M12 5v14M5 12h14"/>', 28)}</button>`;
 
   const lookup = (id) => events?.find(e => e.id === id);
   C.bindCards($('[data-side]', el), lookup);
@@ -85,6 +89,7 @@ export function mount(el) {
     $('[data-title]', el).textContent = `${y}년 ${m}월`;
     $$('[data-view]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === mem.view)));
     $$('[data-filter]', el).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.filter === mem.filter)));
+    $('[data-tools-btn]', el).textContent = mem.filter === 'all' ? '보기' : `보기: ${FILTERS.find(f => f[0] === mem.filter)[1]}`;   // 거르는 중이면 접혀 있어도 알 수 있게
     $('[data-month]', el).hidden = mem.view !== 'month';
     $('[data-list]', el).hidden = mem.view !== 'list';
     $('[data-side]', el).hidden = mem.view !== 'month';
@@ -159,11 +164,13 @@ export function mount(el) {
       const d = cell.dataset.date;
       if (d.slice(0, 7) !== mem.ym) { go(d.slice(0, 7), d); return; }
       mem.sel = d; draw();
-      if (!window.matchMedia('(min-width: 1100px)').matches) $('[data-side]', el).scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (!window.matchMedia('(min-width: 1100px)').matches) $('[data-side]', el).scrollIntoView({ behavior: 'smooth', block: 'nearest' });   // 이미 보이면 움직이지 않아요
       return;
     }
     const nav = t.closest('[data-nav]');
     if (nav) { const [y, m] = mem.ym.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1 + +nav.dataset.nav, 1)); go(`${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}`); return; }
+    const tb = t.closest('[data-tools-btn]');          // 휴대폰: 보기 방식·거르기·인쇄·문서 링크를 접었다 펴요
+    if (tb) { const on = $('[data-tools]', el).classList.toggle('open'); tb.setAttribute('aria-expanded', String(on)); return; }
     if (t.closest('[data-today]')) { go(today.slice(0, 7), today); return; }
     const v = t.closest('[data-view]'); if (v) { mem.view = v.dataset.view; draw(); return; }
     const f = t.closest('[data-filter]'); if (f) { mem.filter = f.dataset.filter; draw(); return; }

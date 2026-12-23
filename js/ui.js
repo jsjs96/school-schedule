@@ -10,6 +10,11 @@ export const ICON = {
   주간계획: '<path d="M4 6h16M4 12h16M4 18h10"/>',
   근무상황: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>',
   더보기: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  달력: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M9 10v11M15 10v11M3 15.5h18"/>',
+  시간표: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16M3 9.5h18M3 15h18"/>',
+  '내 과목': '<path d="M4 5a2 2 0 0 1 2-2h13v18H6a2 2 0 0 1-2-2z"/><path d="M4 18a2 2 0 0 1 2-2h13M9 8h6"/>',
+  특별실: '<path d="M5 21V4a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v17M3 21h18M14.5 12v1"/>',
+  찾기: '<circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   prev: '<path d="M15 18l-6-6 6-6"/>',
   next: '<path d="M9 18l6-6-6-6"/>'
