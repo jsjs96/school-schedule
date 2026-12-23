@@ -895,3 +895,40 @@ article.chg { border: 1px solid var(--line); border-radius: 10px; padding: 12px;
 @media print { :root { --fs: 1 !important; } }   /* 인쇄물은 화면 글자 크기와 상관없이 늘 같게 */
 /* 내 과목 시간표의 좁은 칸: 큰 글자에서도 "4과학"·"1교시"가 잘리지 않게 덜 키워요 */
 .ig-ph, .og .tt-it { font-size: calc(13px * min(var(--fs), 1.08)); }
+
+/* =================== v19: 일정 입력 · 휴대폰 내 과목 시간표 =================== */
+.date-row { display: flex; gap: 8px; }
+.date-row .chip { padding: 0 14px; flex-shrink: 0; }
+.date-row .input { flex: 1; min-width: 0; }
+.pgrid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
+.pgrid .chip { font-size: calc(16px * var(--fs)); }
+.pgrid .chip.wide { font-size: calc(14px * var(--fs)); }
+.more-btn { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 56px; padding: 8px 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: #fff; color: var(--ink); text-align: left; }
+.more-btn[hidden] { display: none; }
+.more-t { display: flex; flex-direction: column; min-width: 0; }
+.more-t b { font-size: calc(14px * var(--fs)); }
+.more-t small { font-size: calc(13px * var(--fs)); color: var(--muted); word-break: keep-all; overflow-wrap: anywhere; }
+.more-btn svg { flex-shrink: 0; transition: transform .2s; }
+.more-btn[aria-expanded="true"] svg { transform: rotate(180deg); }
+.more-box { display: flex; flex-direction: column; gap: 16px; }
+.more-box[hidden] { display: none; }
+.sheet-body > * { flex-shrink: 0; }
+
+.ms-savebar, .ms-drop { display: none; }
+@media (max-width: 899px) {
+  .tt-head [data-save], .tt-head [data-dirty] { display: none; }
+  .ms-savebar:not([hidden]) { display: flex; z-index: 3; }
+  .ms-savebar .btn { min-height: 52px; font-size: calc(16px * var(--fs)); }
+  .sub-chip.mine { order: -1; }
+  .sub-chip.other, .sub-chips .sub-all { display: none; }
+  .show-others .sub-chip.other, .show-others .sub-all { display: inline-flex; }
+  .sub-more { order: 9; color: var(--green); }
+  .ms-q { font-weight: 700; font-size: calc(17px * var(--fs)); margin-left: auto; }
+  [data-panel] .tt-help { display: none; }
+  .help-open [data-panel] .tt-help { display: flex; }
+  .tt-head .cal-title.small .dot { display: none; }
+  .tt-head .cal-title.small .rng { display: block; font-size: calc(13px * var(--fs)); font-weight: 400; color: var(--muted); }
+  .tt-head .cal-title.small { text-align: center; }
+  .ms-drop:not([hidden]) { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--notice-bg, #FFF4E2); color: #8A4B08; border-radius: 10px; padding: 8px 12px; font-size: calc(13px * var(--fs)); word-break: keep-all; }
+  .ms-drop .btn { flex-shrink: 0; }
+}

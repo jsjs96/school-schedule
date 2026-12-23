@@ -1,5 +1,6 @@
 /* 일정 입력·수정 화면 (목업 Form.dc.html)
-   PC에서는 가운데 창, 휴대폰에서는 화면 전체로 열려요. */
+   PC에서는 가운데 창, 휴대폰에서는 화면 전체로 열려요.
+   v19: 꼭 필요한 것(제목·날짜·교시·학년·수업 빠짐·장소)만 먼저 보이고, 나머지는 "자세히"로 접어요(접은 줄에 지금 값을 적어요) */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
 const [S, U, store, EV, A] = await Promise.all([
   import(`./schema.js?v=${V}`), import(`./ui.js?v=${V}`), import(`./store.js?v=${V}`),
@@ -21,6 +22,7 @@ export function openEventForm(opts = {}) {
     const periods = settings.periods || [];
     let staff = store.state.staff;
     const t0 = ev?.time || (kind0 === 'duty' ? { type: 'allDay', p1: 1, p2: 1 } : { type: 'period', p1: 1, p2: 1 });
+    const p0 = t0.p1 || periods[0]?.no || 1;
     const placeSel0 = !ev ? 'none' : ev.place?.type === 'room' ? `room:${ev.place.roomId}` : (ev.place?.type || 'none');
     // 숨긴 특별실에 있는 일정을 고칠 때도 목록에 보여야 해요
     const roomOptsNow = () => {
@@ -86,35 +88,28 @@ export function openEventForm(opts = {}) {
 
         <div class="field">
           <label for="${id}date">날짜</label>
-          <input class="input" id="${id}date" name="date" type="date" value="${esc(ev?.date || opts.date || U.todayYmd())}" required>
-        </div>
-        ${editing ? '' : `
-        <label class="check"><input type="checkbox" name="multi"> 여러 날 (끝 날짜까지)</label>
-        <div class="grid2" data-multi hidden>
-          <div class="field">
-            <label for="${id}end">끝 날짜</label>
-            <input class="input" id="${id}end" name="end" type="date">
+          <div class="date-row">
+            ${editing ? '' : `<button type="button" class="chip" data-day="0" aria-pressed="false">오늘</button><button type="button" class="chip" data-day="1" aria-pressed="false">내일</button>`}
+            <input class="input" id="${id}date" name="date" type="date" value="${esc(ev?.date || opts.date || U.todayYmd())}" required>
           </div>
-          <label class="check" style="align-self:end"><input type="checkbox" name="skipWeekend" checked> 토·일 빼기</label>
-        </div>`}
+        </div>
 
         <fieldset class="fs" data-show="event duty">
-          <legend>시간 (교시)</legend>
-          <div class="seg small" role="radiogroup" aria-label="시간 형식">
-            ${[['period', '교시'], ['allDay', '종일'], ['clock', '시각 직접 입력']].map(([v, l]) =>
-              `<label><input type="radio" name="timeType" value="${v}" ${t0.type === v ? 'checked' : ''}><span>${l}</span></label>`).join('')}
-          </div>
-          <div class="row-tilde" data-time="period">
-            <select class="input" name="p1" aria-label="시작 교시">${periods.map(p => `<option value="${p.no}" ${t0.p1 === p.no ? 'selected' : ''}>${p.no}교시</option>`).join('')}</select>
-            <span aria-hidden="true">~</span>
-            <select class="input" name="p2" aria-label="끝 교시">${periods.map(p => `<option value="${p.no}" ${(t0.p2 || t0.p1) === p.no ? 'selected' : ''}>${p.no}교시</option>`).join('')}</select>
+          <legend>시간 (교시) <span class="muted">· 시작과 끝을 차례로 눌러요</span></legend>
+          <input type="hidden" name="timeType" value="${t0.type}">
+          <input type="hidden" name="p1" value="${p0}">
+          <input type="hidden" name="p2" value="${Math.max(p0, t0.type === 'period' ? t0.p2 || p0 : p0)}">
+          <div class="pgrid">
+            ${periods.map(p => `<button type="button" class="chip" data-p="${p.no}" aria-pressed="false" aria-label="${p.no}교시">${p.no}</button>`).join('')}
+            <button type="button" class="chip wide" data-tt="allDay" aria-pressed="false">종일</button>
+            <button type="button" class="chip wide" data-tt="clock" aria-pressed="false" aria-label="시각 직접 입력">시각</button>
           </div>
           <div class="row-tilde" data-time="clock">
             <input class="input" type="time" name="start" aria-label="시작 시각" value="${esc(t0.start || '')}">
             <span aria-hidden="true">~</span>
             <input class="input" type="time" name="end2" aria-label="끝 시각" value="${esc(t0.end || '')}">
           </div>
-          <p class="hint" data-time-hint></p>
+          <p class="hint" data-time-hint aria-live="polite"></p>
         </fieldset>
 
         <fieldset class="fs" data-show="event">
@@ -125,12 +120,6 @@ export function openEventForm(opts = {}) {
           </div>
           <p class="hint">학부모·교직원 행사는 비워 두세요</p>
         </fieldset>
-
-        <div class="field" data-show="event">
-          <label for="${id}target">대상 <span class="muted">· 주간계획에 쓸 말</span></label>
-          <input class="input" id="${id}target" name="target" maxlength="40" placeholder="예: 전 교직원, 신입생, 학교 운영위원" value="${esc(ev?.target || '')}">
-          <p class="hint">비워 두면 대상 학년으로 써요 (예: 3~6학년, 전교생)</p>
-        </div>
 
         <fieldset class="fs" data-show="event" data-impact>
           <legend>그 시간 교과 수업은</legend>
@@ -145,6 +134,25 @@ export function openEventForm(opts = {}) {
           <select class="input" id="${id}place" name="place">${placeOptions(placeSel0)}</select>
           <input class="input" name="placeText" maxlength="40" placeholder="예: 순천 실내수영장" aria-label="장소 직접 입력" value="${esc(ev?.place?.type === 'text' ? ev.place.text : '')}" data-place-text hidden>
           <div class="msg" data-room-msg role="status" hidden></div>
+        </div>
+
+        <button type="button" class="more-btn" data-more aria-expanded="${!!opts.draft}" aria-controls="${id}more" ${editing && kind0 === 'holiday' ? 'hidden' : ''}>
+          <span class="more-t"><b data-more-t>자세히</b><small data-more-sum></small></span>${U.svg('<path d="M6 9l6 6 6-6"/>', 20)}</button>
+        <div class="more-box" id="${id}more" data-more-box ${opts.draft ? '' : 'hidden'}>
+        ${editing ? '' : `
+        <label class="check"><input type="checkbox" name="multi"> 여러 날 (끝 날짜까지)</label>
+        <div class="grid2" data-multi hidden>
+          <div class="field">
+            <label for="${id}end">끝 날짜</label>
+            <input class="input" id="${id}end" name="end" type="date">
+          </div>
+          <label class="check" style="align-self:end"><input type="checkbox" name="skipWeekend" checked> 토·일 빼기</label>
+        </div>`}
+
+        <div class="field" data-show="event">
+          <label for="${id}target">대상 <span class="muted">· 주간계획에 쓸 말</span></label>
+          <input class="input" id="${id}target" name="target" maxlength="40" placeholder="예: 전 교직원, 신입생, 학교 운영위원" value="${esc(ev?.target || '')}">
+          <p class="hint">비워 두면 대상 학년으로 써요 (예: 3~6학년, 전교생)</p>
         </div>
 
         <div class="grid2" data-show="event">
@@ -174,6 +182,7 @@ export function openEventForm(opts = {}) {
           <p class="preview" data-preview></p>
           <p class="hint">저장하면 문서의 그 날짜 칸에 써요. 결과는 일정 카드에서 볼 수 있어요.</p>
         </section>
+        </div>
 
         <div class="msg msg-err" data-err role="alert" hidden></div>
       </div>
@@ -190,7 +199,7 @@ export function openEventForm(opts = {}) {
     /* ---------- 지금 입력값 → 일정 입력값 ---------- */
     function read() {
       const kind = form.querySelector('[name=kind]:checked').value;
-      const timeType = form.querySelector('[name=timeType]:checked').value;
+      const timeType = val('timeType');
       const grades = $$('[data-grade]:not([data-grade=all])', form).filter(b => b.getAttribute('aria-pressed') === 'true').map(b => +b.dataset.grade);
       const ps = val('place');
       const staffSel = staff.find(s => s.id === val('dutyStaff'));
@@ -217,11 +226,18 @@ export function openEventForm(opts = {}) {
     if (editing && ev.groupId) import(`./docsync.js?v=${V}`).then(DS => DS.groupSpans([ev.groupId])).then(g => { gspan = g[ev.groupId] || null; if (gspan && gspan.dates.length > 1 && form.isConnected) update(); else gspan = null; }).catch(() => {});
     const dates = () => {
       const d = val('date');
+      if (checked('multi') && !(S.isValidYmd(val('end')) && val('end') >= d)) return [];      // 끝 날짜가 없으면 하루로 저장하지 않고 물어봐요
       return checked('multi') ? S.dateRange(d, val('end'), checked('skipWeekend')) : [d];
     };
 
     /* ---------- 화면 맞추기 ---------- */
     let roomTimer, roomSeq = 0;
+    let anchor = 0;      // 방금 누른 시작 교시. 이어서 더 뒤 교시를 누르면 그 사이를 묶어요
+    function setMore(on) {
+      $('[data-more-box]', form).hidden = !on;
+      $('[data-more]', form).setAttribute('aria-expanded', String(on));
+      $('[data-more-t]', form).textContent = on ? '자세히 접기' : '자세히';
+    }
     function update() {
       const inp = read();
       const kind = inp.kind;
@@ -230,9 +246,11 @@ export function openEventForm(opts = {}) {
       // 시간
       const tt = inp.time.type;
       $$('[data-time]', form).forEach(el => { el.hidden = el.dataset.time !== tt; });
-      if (tt === 'period' && inp.time.p2 < inp.time.p1) { form.elements.p2.value = inp.time.p1; inp.time.p2 = inp.time.p1; }
+      $$('[data-p]', form).forEach(b => b.setAttribute('aria-pressed', String(tt === 'period' && +b.dataset.p >= inp.time.p1 && +b.dataset.p <= inp.time.p2)));
+      $$('[data-tt]', form).forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tt === tt)));
+      $$('[data-day]', form).forEach(b => b.setAttribute('aria-pressed', String(inp.date === S.addDays(U.todayYmd(), +b.dataset.day))));
       const hint = $('[data-time-hint]', form);
-      if (tt === 'period') hint.textContent = `${S.timeLabel(inp.time, settings)} · 교시 시각에 맞춰 자동으로 채워져요`;
+      if (tt === 'period') hint.textContent = `${S.timeLabel(inp.time, settings)}${anchor && anchor < periods[periods.length - 1]?.no ? ' · 더 길면 끝 교시를 이어서 눌러요' : ''}`;
       else if (tt === 'allDay') hint.textContent = `종일 · 시간표 대조에서는 1~${settings.allDayPeriods || 6}교시로 봐요`;
       else hint.textContent = inp.time.start && inp.time.end ? `${inp.time.start}~${inp.time.end}` : '시작·끝 시각을 넣어 주세요';
       // 학년
@@ -251,6 +269,13 @@ export function openEventForm(opts = {}) {
       $('[data-doc-monthly]', form).textContent = `월간계획 · ${inp.date ? +inp.date.slice(5, 7) + '월' : ''} · 주요 행사`;
       const rooms = store.state.rooms;
       const ds = dates();
+      // 접은 줄: 열지 않아도 지금 값을 알 수 있게
+      const docs = [inp.docSync.weekly && '주간계획', inp.docSync.monthly && '월간계획'].filter(Boolean);
+      const sum = [];
+      if (!editing) sum.push(!checked('multi') ? '하루' : ds.length ? `${S.docDateLabel(ds[0])}~${S.docDateLabel(ds[ds.length - 1])} ${ds.length}일` : '끝 날짜를 넣어 주세요');
+      if (kind === 'event') sum.push(`${S.SCOPE_LABEL[inp.scope]} 공유`, inp.dept && `담당 ${inp.dept}`, inp.target.trim() && `대상 ${inp.target.trim()}`);
+      if (kind !== 'holiday') sum.push(docs.length ? `${docs.join('·')}에 입력` : '문서에는 안 넣음');
+      $('[data-more-sum]', form).textContent = sum.filter(Boolean).join(' · ');
       // 여러 날 일정의 하루를 고칠 때: 문서에는 첫날에만 기간과 함께 써요 (docsync와 같은 규칙)
       const later = editing && gspan && inp.date !== gspan.start;
       const span = ds.length > 1 ? { start: ds[0], end: ds[ds.length - 1] } : (editing && gspan && !later ? gspan : null);
@@ -301,7 +326,7 @@ export function openEventForm(opts = {}) {
       // 새 일정에서 근무상황으로 바꾸면 처음 시간은 "종일"이 자연스러워요 (출장·연가)
       if (!editing && e.target.name === 'kind') {
         const tt = e.target.value === 'duty' ? 'allDay' : 'period';
-        form.querySelector(`[name=timeType][value=${tt}]`).checked = true;
+        form.elements.timeType.value = tt; anchor = 0;
       }
       update();
     });
@@ -316,6 +341,19 @@ export function openEventForm(opts = {}) {
         }
         update();
       }
+      const pb = e.target.closest('[data-p]');
+      if (pb) {
+        const n = +pb.dataset.p;
+        form.elements.timeType.value = 'period';
+        if (anchor && n > anchor) { form.elements.p1.value = anchor; form.elements.p2.value = n; anchor = 0; }
+        else { form.elements.p1.value = form.elements.p2.value = n; anchor = n; }
+        update();
+      }
+      const tb = e.target.closest('[data-tt]');
+      if (tb) { form.elements.timeType.value = tb.dataset.tt; anchor = 0; update(); if (tb.dataset.tt === 'clock') form.elements.start.focus(); }
+      const db = e.target.closest('[data-day]');
+      if (db) { form.elements.date.value = S.addDays(U.todayYmd(), +db.dataset.day); update(); }
+      if (e.target.closest('[data-more]')) setMore($('[data-more-box]', form).hidden);
       if (e.target.closest('[data-act=cancel]')) close(false);
     });
     back.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !document.querySelector('[data-ask]')) close(false); });
@@ -328,9 +366,10 @@ export function openEventForm(opts = {}) {
       err.hidden = true;
       const inp = read();
       const ds = editing ? [inp.date] : dates();
-      const ne = S.normalizeEvent({ ...inp, date: ds[0] });
+      const ne = S.normalizeEvent({ ...inp, date: ds[0] || inp.date });
       const errs = S.validateEvent(ne, settings);
-      if (!ds.length) errs.push('날짜를 확인해 주세요.');
+      if (!ds.length) errs.push(checked('multi') ? '여러 날 일정의 끝 날짜를 확인해 주세요.' : '날짜를 확인해 주세요.');
+      if (!ds.length && checked('multi')) setMore(true);      // 끝 날짜 칸이 접혀 있으면 펴서 보여 줘요
       if (errs.length) { err.textContent = errs.join(' '); err.hidden = false; err.scrollIntoView({ block: 'nearest' }); return; }
       const ctx = { settings, rooms: store.state.rooms };
       saving = true;
@@ -372,6 +411,7 @@ export function openEventForm(opts = {}) {
       resolve(saved);
     }
 
+    setMore(!!opts.draft);
     update();
     (kind0 === 'duty' ? form.elements.dutyType : form.elements.title).focus();
   });

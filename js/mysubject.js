@@ -3,6 +3,7 @@
    - 주별 입력: 바뀐 것만 입력(흐린 글씨 = 기초시간표), 휴업 체크, 메모 → 오른쪽 "실제 수업(자동)"이 바로 바뀌어요
    - 기초시간표: 1·2학기 기초시간표와 학년별 목표 시수 · 시작 주 (목표를 채우면 그 뒤 수업은 자동으로 빠져요)
    - 고치기는 그 과목 담당 선생님과 관리자만 (can 'timetable.edit'). 다른 사람은 보기만 해요.
+   - 휴대폰(v19): 내 과목 먼저(나머지는 "다른 과목"), 입력 방법은 ? 단추로 접고, 고친 것이 있을 때만 아래에 "고친 n칸 저장"
    - 오른쪽: 시수 현황 (목표, 오늘까지, 학년말 예상, 남은, 상태) */
 const V = new URL(import.meta.url).searchParams.get('v') || '0';
 const [S, U, store, A, TD, BK, TT] = await Promise.all([
@@ -11,6 +12,7 @@ const [S, U, store, A, TD, BK, TT] = await Promise.all([
 ]);
 const { $, $$, esc } = U;
 const md = (d) => `${+d.slice(5, 7)}/${+d.slice(8, 10)}`;
+const HELP_KEY = 'bonggang-ms-help';      // 이 기기에서 입력 방법을 한 번 봤는지
 const errText = (x) => x?.message?.match(/[가-힣]/) ? x.message : '저장하지 못했어요. 인터넷 연결을 확인하고 다시 해 주세요.';
 
 export function mount(el) {
@@ -46,6 +48,7 @@ export function mount(el) {
       <button type="button" role="tab" data-tab="base">기초시간표</button>
       <button type="button" role="tab" data-tab="week">주별 입력</button>
     </div>
+    <button type="button" class="icon-btn phone-only ms-q" data-help aria-label="입력 방법" aria-expanded="false">?</button>
     <div class="cal-nav" data-weeknav>
       <button type="button" class="icon-btn" data-nav="-1" aria-label="이전 주">${U.svg(U.ICON.prev, 20)}</button>
       <span class="cal-title small" data-title aria-live="polite"></span>
@@ -56,7 +59,11 @@ export function mount(el) {
     <button type="button" class="btn btn-primary" data-save>저장</button>
   </header>
   <div class="msg msg-notice" data-ro hidden></div>
-  <div data-panel></div>`;
+  <div data-panel></div>
+  <div class="save-bar ms-savebar" data-savebar hidden><button type="button" class="btn btn-primary btn-block" data-save-m>저장</button></div>`;
+  /* 입력 방법(휴대폰): 이 기기에서 처음이면 펴 두고, 다음부터는 접어요 */
+  function setHelp(on) { el.classList.toggle('help-open', on); $('[data-help]', el).setAttribute('aria-expanded', String(on)); }
+  try { setHelp(!localStorage.getItem(HELP_KEY)); localStorage.setItem(HELP_KEY, '1'); } catch (e) { setHelp(false); }
 
   /* ---------- 데이터 ---------- */
   function watch() {
@@ -64,7 +71,12 @@ export function mount(el) {
     TD.mem.week = Math.min(Math.max(TD.mem.week, 1), S.lastWeekNo(st));
     if (yearKey !== st.year) {
       yearKey = st.year; unT?.(); tt = { bases: {}, weeks: {}, ready: false }; yearEvents = null;
-      unT = TD.watchYear(st.year, (x) => { tt = x; draw(); });
+      unT = TD.watchYear(st.year, (x) => {
+        // 새 내용이 오면(다른 기기에서 고침·방금 저장) 손대지 않은 과목은 새 내용을 따라가요. 고치던 과목만 남겨요
+        const keep = dirtySubs();
+        for (const id of Object.keys(drafts)) if (!keep.includes(id)) delete drafts[id];
+        tt = x; draw();
+      });
       TD.loadYearEvents(st).then(l => { yearEvents = l; draw(); }).catch(() => { yearEvents = []; draw(); });
     }
     const mon = S.weekMonday(TD.mem.week, st), fri = S.addDays(mon, 4);
@@ -97,6 +109,16 @@ export function mount(el) {
     if (isWeek()) return JSON.stringify(S.cleanTtWeekEntry(d, baseOf(sid))) !== JSON.stringify(S.cleanTtWeekEntry(savedWeek(sid), baseOf(sid)));
     return JSON.stringify(normBase(d)) !== JSON.stringify(normBase(savedBase(sid)));
   }
+  /* 고친 칸 수 (휴업 체크도 한 칸으로 세요. 메모·목표·장소는 세지 않아요) */
+  function changedCells() {
+    const diff = (a = {}, b = {}) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => String(a[k] ?? '').trim() !== String(b[k] ?? '').trim()).length;
+    return dirtySubs().reduce((n, sid) => {
+      const d = drafts[sid];
+      if (!isWeek()) { const b = savedBase(sid); return n + diff(d.sem1, b.sem1) + diff(d.sem2, b.sem2); }
+      const w = savedWeek(sid), c = w.closed || [];
+      return n + diff(d.cells, w.cells || {}) + S.range(0, 4).filter(i => d.closed.includes(i) !== c.includes(i)).length;
+    }, 0);
+  }
   const dirtySubs = () => Object.keys(drafts).filter(isDirtySub);
   const isDirty = () => dirtySubs().length > 0;
   // 기초시간표 비교·저장용: 빈 칸 빼고 키 순서대로
@@ -117,13 +139,14 @@ export function mount(el) {
     st = store.settingsOrDefault();
     const list = subs(), chosen = sel();
     const box = $('[data-subjects]', el);
-    box.innerHTML = list.map(s => `<button type="button" class="sub-chip" data-sub="${esc(s.id)}" aria-pressed="${chosen.some(c => c.id === s.id)}">${esc(s.name)}${s.teacherName ? `<small>${esc(s.teacherName)}${s.teacherId === me?.id ? ' (나)' : ''}</small>` : ''}</button>`).join('')
-      + (list.length > 2 ? `<button type="button" class="btn btn-sm sub-all" data-suball>${chosen.length === list.length ? '하나만' : '모두'}</button>` : '');
+    box.innerHTML = list.map(s => `<button type="button" class="sub-chip ${s.teacherId === me?.id ? 'mine' : chosen.some(c => c.id === s.id) ? '' : 'other'}" data-sub="${esc(s.id)}" aria-pressed="${chosen.some(c => c.id === s.id)}">${esc(s.name)}${s.teacherName ? `<small>${esc(s.teacherName)}${s.teacherId === me?.id ? ' (나)' : ''}</small>` : ''}</button>`).join('')
+      + (list.length > 2 ? `<button type="button" class="btn btn-sm sub-all" data-suball>${chosen.length === list.length ? '하나만' : '모두'}</button>` : '')
+      + `<button type="button" class="sub-chip phone-only sub-more" data-others aria-expanded="${box.classList.contains('show-others')}" ${list.length < 2 ? 'hidden' : ''}>${box.classList.contains('show-others') ? '접기' : '다른 과목'}</button>`;
     box.hidden = list.length < 2;
     $('[data-h1]', el).textContent = chosen.length === 1 && list.length < 2 ? `내 과목 시간표 · ${chosen[0].name}` : '내 과목 시간표';
     $$('[data-tab]', el).forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === TD.mem.tab)));
     $('[data-weeknav]', el).hidden = !isWeek();
-    $('[data-title]', el).textContent = S.ttWeekLabel(TD.mem.week, st);
+    { const [w0, ...rng] = S.ttWeekLabel(TD.mem.week, st).split(' · '); $('[data-title]', el).innerHTML = `<span>${esc(w0)}</span><span class="dot"> · </span><span class="rng">${esc(rng.join(' · '))}</span>`; }
     $('[data-nav="-1"]', el).disabled = TD.mem.week <= 1;
     $('[data-nav="1"]', el).disabled = TD.mem.week >= S.lastWeekNo(st);
     const ed = editable();
@@ -180,6 +203,7 @@ export function mount(el) {
           ${inputGrid(sub, d.cells, baseOf(sub.id), w.off, '')}
           <div class="ig ig-closed"><span class="ig-ph">휴업</span>${S.range(0, 4).map(i => `<label class="ig-chk"><input type="checkbox" data-closed="${esc(sub.id)}|${i}" aria-label="${esc(sub.name)} ${S.DAYS[i]} 휴업" ${d.closed.includes(i) ? 'checked' : ''} ${ro || w.off[i] ? 'disabled' : ''}></label>`).join('')}</div></div>
           ${errBox(sub.id, cellErrors(sub, true))}
+          <div class="ms-drop" data-drop="${esc(sub.id)}" hidden></div>
           <div class="field"><label for="msMemo-${esc(sub.id)}">${multi ? esc(sub.name) + ' ' : '이번 주 '}메모 <span class="muted">(보강·변경 사유)</span></label>
             <textarea class="input" id="msMemo-${esc(sub.id)}" data-memo="${esc(sub.id)}" rows="2" maxlength="300" ${ro ? 'disabled' : ''}>${esc(d.memo)}</textarea></div>
         </section>`;
@@ -233,6 +257,12 @@ export function mount(el) {
     if (!box) return;
     const ids = chosen.map(s => s.id);
     const drops = w.dropped.filter(l => ids.includes(l.subjectId));
+    // 휴대폰: 보강 도우미가 한참 아래라서, 입력 칸 바로 밑에 빠진 수업을 알려 줘요
+    $$('[data-drop]', el).forEach(b => {
+      const mine = drops.filter(l => l.subjectId === b.dataset.drop);
+      b.hidden = !mine.length;
+      b.innerHTML = mine.length ? `<span>${mine.map(l => `${S.DAYS[l.d]} ${l.p}교시 ${esc(l.dropGrades.join(','))}${esc(byId(l.subjectId)?.name || '')} · ${esc(l.dropBy.map(e => e.title).join(', '))}(으)로 빠져요`).join('<br>')}</span><button type="button" class="btn btn-sm" data-gomk>보강 자리 보기</button>` : '';
+    });
     if (!drops.length) { box.innerHTML = '<span class="muted small">이번 주에 행사로 빠진 수업이 없어요</span>'; return; }
     box.innerHTML = `<div class="tt-list">${drops.map(l => {
       const sub = byId(l.subjectId), slots = S.ttMakeupSlots(w, l, st).filter(notPast), ed = canEditSub(sub);
@@ -350,6 +380,9 @@ export function mount(el) {
   function markDirty() {
     const n = dirtySubs().length;
     $('[data-dirty]', el).textContent = n ? (sel().length > 1 ? `저장하지 않은 입력이 있어요 (${dirtySubs().map(id => byId(id)?.name).filter(Boolean).join(', ')})` : '저장하지 않은 입력이 있어요') : '';
+    const c = n ? changedCells() : 0;
+    $('[data-savebar]', el).hidden = !n || !editable().length;
+    $('[data-save-m]', el).textContent = c ? `고친 ${c}칸 저장` : '고친 내용 저장';
     return n > 0;
   }
 
@@ -397,6 +430,9 @@ export function mount(el) {
 
   el.addEventListener('click', (e) => {
     const t = e.target;
+    if (t.closest('[data-help]')) { setHelp(!el.classList.contains('help-open')); return; }
+    if (t.closest('[data-others]')) { $('[data-subjects]', el).classList.toggle('show-others'); draw(); return; }
+    if (t.closest('[data-gomk]')) { $('.ms-makeup', el)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
     const chip = t.closest('[data-sub]');
     if (chip) {
       const id = chip.dataset.sub, cur = sel().map(s => s.id);
@@ -430,7 +466,7 @@ export function mount(el) {
       U.toast(`${S.DAYS[dd]} ${p}교시에 ${text}을(를) 넣었어요. 저장을 눌러야 들어가요.`);
       return;
     }
-    if (t.closest('[data-save]')) save();
+    if (t.closest('[data-save], [data-save-m]')) save();
   });
 
   async function save() {
@@ -438,7 +474,7 @@ export function mount(el) {
     if (!targets.length || !tt.ready) return;
     const errs = showErrs();
     if (errs.length) { U.toast('고칠 칸이 있어요. 빨간 칸을 확인해 주세요.'); return; }
-    const btn = $('[data-save]', el); btn.disabled = true;
+    const btns = $$('[data-save], [data-save-m]', el); btns.forEach(b => { b.disabled = true; });
     const done = [], failed = [];
     for (const sub of targets) {
       if (!isDirtySub(sub.id)) continue;
@@ -454,7 +490,7 @@ export function mount(el) {
     if (done.length) window.dispatchEvent(new Event('hours-changed'));
     if (failed.length) U.toast(`${failed.map(f => f[0]).join(', ')}: ${errText(failed[0][1])}`);
     else U.toast(done.length ? (targets.length > 1 ? `저장했어요 (${done.join(', ')}).` : '저장했어요.') : '바뀐 내용이 없어요.');
-    btn.disabled = false;
+    btns.forEach(b => { b.disabled = false; });
     draw();
   }
 

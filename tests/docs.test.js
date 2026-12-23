@@ -60,9 +60,10 @@ test('일정 저장 → 앱스 스크립트에 그 날 칸을 보내고 반영 �
   await page.click('[data-add]');
   const f = sheet(page);
   await f.locator('input[name=title]').fill('학부모 총회');
-  await f.locator('select[name=p1]').selectOption('6');
-  await f.locator('select[name=p2]').selectOption('7');
+  await f.locator('[data-p="6"]').click();
+  await f.locator('[data-p="7"]').click();
   await f.locator('select[name=place]').selectOption('room:hall');
+  await f.locator('[data-more]').click();
   await f.locator('input[name=docMonthly]').check();
   await f.locator('[data-save]').click();
   await f.waitFor({ state: 'detached' });
@@ -161,7 +162,7 @@ test('주간 교육활동 계획: 문서 모양 표, 문서에서 바뀐 것 →
   assert.equal(await f.locator('h2').innerText(), '새 일정');
   assert.equal(await f.locator('input[name=title]').inputValue(), '학교 폭력 예방 교육');
   assert.equal(await f.locator('input[name=date]').inputValue(), '2027-03-09');
-  assert.equal(await f.locator('select[name=p1]').inputValue(), '5');
+  assert.equal(await f.locator('[name=p1]').inputValue(), '5');
   assert.equal(await f.locator('select[name=place]').inputValue(), 'room:hall');
   await f.locator('[data-save]').click();
   await f.waitFor({ state: 'detached' });

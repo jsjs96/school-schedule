@@ -52,8 +52,8 @@ test('일정 입력 → 달력·상세에 보이고, 특별실 예약·이력이
   await f.waitFor();
   assert.equal(await f.locator('input[name=date]').inputValue(), '2027-03-09');
   await f.locator('input[name=title]').fill('학부모 총회');
-  await f.locator('select[name=p1]').selectOption('6');
-  await f.locator('select[name=p2]').selectOption('7');
+  await f.locator('[data-p="6"]').click();
+  await f.locator('[data-p="7"]').click();
   await f.locator('[data-time-hint]').filter({ hasText: '14:10~15:40 (6~7교시)' }).waitFor();
   assert.equal(await f.locator('[data-impact]').isVisible(), false);           // 학년이 없으면 수업 처리 숨김
   await f.locator('select[name=place]').selectOption('room:hall');
@@ -121,7 +121,7 @@ test('특별실 겹침: 미리 알려 주고, 물어본 뒤 저장해요', async
   await page.click('[data-add]');
   const f = sheet(page);
   await f.locator('input[name=title]').fill('학부모 총회');
-  await f.locator('select[name=p1]').selectOption('6'); await f.locator('select[name=p2]').selectOption('7');
+  await f.locator('[data-p="6"]').click(); await f.locator('[data-p="7"]').click();
   await f.locator('select[name=place]').selectOption('room:hall');
   await f.locator('[data-room-msg].msg-err').filter({ hasText: '방과후 댄스' }).waitFor();
   await f.locator('[data-save]').click();
@@ -135,7 +135,7 @@ test('특별실 겹침: 미리 알려 주고, 물어본 뒤 저장해요', async
   assert.equal((await all('events')).length, 1);
   // 과학실은 7교시에 예약할 수 없어요
   await page.click('[data-add]');
-  await f.locator('select[name=p1]').selectOption('7'); await f.locator('select[name=p2]').selectOption('7');
+  await f.locator('[data-p="7"]').click(); await f.locator('[data-p="7"]').click();
   await f.locator('select[name=place]').selectOption('room:sci');
   await f.locator('[data-room-msg].msg-notice').filter({ hasText: '7교시에 예약할 수 없게' }).waitFor();
   await ctx.close();
@@ -176,6 +176,7 @@ test('여러 날 근무상황 → 근무상황 화면에 보이고, 묶음으로
   await f.locator('select[name=dutyType]').selectOption('출장');
   await f.locator('input[name=memo]').fill('교육청 회의');
   await f.locator('input[name=date]').fill('2027-03-12');
+  await f.locator('[data-more]').click();
   await f.locator('input[name=multi]').check();
   await f.locator('input[name=end]').fill('2027-03-15');                        // 금~월, 토·일 빼면 2일
   await f.locator('.seg input[value=allDay]').check({ force: true });
