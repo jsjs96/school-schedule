@@ -762,6 +762,7 @@ article.chg { border: 1px solid var(--line); border-radius: 10px; padding: 12px;
 @media (max-width: 899px) { .srch-bar { top: 56px; } }
 
 /* 근무상황 달력 */
+.duty-cal { flex: none; }   /* 화면 높이에 맞춰 줄어들면 아래 주가 잘려요 */
 .duty-cal .cal-grid { min-height: 520px; }
 .dchip { display: block; border-radius: 6px; padding: 2px 6px; font-size: calc(13px * var(--fs)); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #EEEFF1; color: #4A4F57; }
 .dchip.d-trip { background: #E4ECFA; color: #1E4C9A; }
